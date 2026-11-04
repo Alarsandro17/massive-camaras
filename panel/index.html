@@ -28,6 +28,23 @@
   // OJO: si publicas el panel en Vercel (HTTPS) esto tiene que ser HTTPS
   // también, o el navegador bloqueará la conexión por contenido mixto.
   const MEDIA_BASE = 'http://localhost:8889';
+
+  // API del aparato. De aquí salen dos cosas que NO pasan por Supabase:
+  // las cajas de detección en vivo y las imágenes de los momentos.
+  //
+  // No pasan por la nube a propósito. Las cajas son 5 por segundo y cámara,
+  // desechables — guardarlas sería pagar almacenamiento por ruido. Y las
+  // imágenes son de personas identificables, así que se quedan en el hotel.
+  //
+  // Consecuencia: ambas cosas solo funcionan con el panel servido desde la
+  // misma red que el aparato. Desde el panel publicado en HTTPS el navegador
+  // bloqueará estas llamadas, y la interfaz lo dirá en vez de quedarse muda.
+  const APARATO_BASE = 'http://localhost:4000';
+
+  // Las cajas llegan por HTTP y el vídeo por WebRTC: dos caminos distintos,
+  // así que las cajas van algo por delante de la imagen. Este retardo las
+  // frena para que coincidan. Súbelo si ves las cajas adelantarse.
+  const RETARDO_CAJAS_MS = 250;
 </script>
 
 <style>
@@ -172,6 +189,35 @@
     width: 100%; aspect-ratio: 16/9; background: #000;
     border-radius: var(--r); display: block;
   }
+  /* El canvas se superpone al vídeo con position:absolute para que ambos
+     ocupen exactamente el mismo rectángulo. El wrap da el marco de
+     referencia; sin él el canvas se colocaría respecto a la ventana. */
+  .lienzo-wrap { position: relative; line-height: 0; }
+  .lienzo-wrap canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;   /* los clics tienen que llegar al vídeo */
+    border-radius: var(--r);
+  }
+  .visor-pie {
+    display: flex; align-items: center; gap: 10px; margin-top: 10px;
+    color: rgba(255,255,255,.8); font-size: 13px;
+  }
+  .visor-pie label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+  /* ---------------------------------------------------------- momentos */
+  .tiras { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+  .toma {
+    border: 1px solid var(--borde); border-radius: var(--r); overflow: hidden;
+    background: var(--fondo-2); cursor: pointer; text-align: left; padding: 0;
+    display: block; width: 100%; font: inherit; color: inherit;
+  }
+  .toma:hover { border-color: var(--serie-1); }
+  .toma .lienzo-wrap { aspect-ratio: 16/9; background: #000; }
+  .toma img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .toma .pie { padding: 8px 10px; line-height: 1.35; }
+  .toma .pie .h { font-size: 12px; color: var(--tinta-3); }
+  .toma .pie .q { font-size: 13px; font-weight: 600; }
+
   .visor button { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.25); }
   .visor button:hover { background: rgba(255,255,255,.2); }
 
@@ -270,6 +316,15 @@
         <div id="listaCamaras"><div class="vacio">—</div></div>
       </div>
     </div>
+
+    <div class="tarjeta" id="tarjetaMomentos" style="margin-top:18px">
+      <div class="titulo-fila">
+        <h2>Momentos de detección</h2>
+        <span class="crece"></span>
+        <span id="momentosNota" style="font-size:13px;color:var(--tinta-3)"></span>
+      </div>
+      <div class="tiras" id="momentos"><div class="vacio">—</div></div>
+    </div>
   </main>
 </div>
 
@@ -282,7 +337,15 @@
       <span class="crece"></span>
       <button id="btnCerrarVisor">Cerrar</button>
     </div>
-    <video id="visorVideo" autoplay muted playsinline></video>
+    <div class="lienzo-wrap">
+      <video id="visorVideo" autoplay muted playsinline></video>
+      <canvas id="visorCajas"></canvas>
+    </div>
+    <div class="visor-pie">
+      <label><input type="checkbox" id="chkCajas" checked> Mostrar detecciones</label>
+      <span class="crece"></span>
+      <span id="visorCuenta">—</span>
+    </div>
   </div>
 </div>
 
@@ -385,7 +448,7 @@ function arrancarDemo() {
     }
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  pintarCamaras(); pintarFlujo(); pintarCifras(); pintarGrafico();
+  pintarCamaras(); pintarFlujo(); pintarCifras(); pintarGrafico(); cargarMomentos();
 }
 
 // --------------------------------------------------------------- estado
@@ -415,6 +478,7 @@ async function cargarEventos() {
   pintarFlujo();
   pintarCifras();
   pintarGrafico();
+  cargarMomentos();
 }
 
 /**
@@ -428,6 +492,8 @@ function escuchar() {
       eventos.unshift(e);
       if (eventos.length > 500) eventos.pop();
       pintarFlujo(); pintarCifras(); pintarGrafico();
+      // La imagen tarda un instante en escribirse en disco tras el evento.
+      if (e.tipo === 'cruce') setTimeout(cargarMomentos, 1200);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
       const i = camaras.findIndex(x => x.id === c.id);
@@ -504,7 +570,15 @@ async function abrirVisor(c) {
   const base = c.video_url || `${MEDIA_BASE}/${c.id}`;
   const whep = base.replace(/\/$/, '') + '/whep';
 
+  // OJO AL ORDEN: cerrarConexion() tambien apaga las cajas, asi que
+  // conectarlas antes de esta linea las desmontaria en el acto.
   cerrarConexion();
+
+  // Las cajas se piden al aparato, no al servidor de medios: son dos
+  // sistemas distintos y uno puede fallar sin arrastrar al otro, asi que
+  // se conectan por separado y antes de saber si el video llega.
+  conectarCajas(c.id);
+
   pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   pc.addTransceiver('video', { direction: 'recvonly' });
   pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -535,8 +609,125 @@ async function abrirVisor(c) {
   }
 }
 
+/* ==========================================================================
+   CAJAS DE DETECCIÓN SOBRE EL VÍDEO
+
+   El aparato manda, cinco veces por segundo, dónde está cada persona que
+   está siguiendo. Aquí se dibujan encima de la imagen.
+
+   Lo que esto permite ver de un vistazo, y que ningún número cuenta:
+   si el modelo pierde a alguien a media escena, si la línea está donde
+   debe, si una sola persona está generando dos cajas.
+
+   El id de cada caja es el de la pista. Que se mantenga mientras alguien
+   cruza el campo es la prueba visual de que la reidentificación por color
+   de ropa está haciendo su trabajo; si parpadea cambiando de número, no.
+   ========================================================================== */
+let fuenteCajas = null;      // EventSource
+let cajasCola = [];          // [{t, camara, cajas}] pendientes de pintar
+let camaraVisor = null;
+let rafCajas = 0;
+let ultimoMarco = null;        // ultimo fotograma de cajas pintado
+
+function conectarCajas(camaraId) {
+  camaraVisor = camaraId;
+  cajasCola = [];
+  desconectarCajas();
+
+  try {
+    fuenteCajas = new EventSource(`${APARATO_BASE}/api/v1/pistas`);
+  } catch { return avisoCajas('no disponible'); }
+
+  fuenteCajas.addEventListener('pistas', e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.camara !== camaraVisor) return;
+      // Se encola con sello de tiempo y se pinta con retardo, para que las
+      // cajas no se adelanten a la imagen.
+      cajasCola.push({ t: performance.now() + RETARDO_CAJAS_MS, cajas: d.cajas });
+      if (cajasCola.length > 30) cajasCola.shift();
+    } catch {}
+  });
+
+  // Un fallo aquí casi siempre significa una de dos cosas: el servicio no
+  // está corriendo, o el panel se sirve por HTTPS y el navegador bloquea la
+  // llamada a localhost. Decirlo es más útil que un canvas vacío.
+  fuenteCajas.onerror = () => avisoCajas(
+    location.protocol === 'https:'
+      ? 'detecciones no disponibles (el panel es HTTPS y el aparato es local)'
+      : 'detecciones no disponibles (¿está corriendo servicio.mjs?)');
+
+  if (!rafCajas) rafCajas = requestAnimationFrame(pintarCajas);
+}
+
+function desconectarCajas() {
+  if (fuenteCajas) { try { fuenteCajas.close(); } catch {} fuenteCajas = null; }
+  if (rafCajas) { cancelAnimationFrame(rafCajas); rafCajas = 0; }
+  const cv = $('#visorCajas');
+  if (cv) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+}
+
+function avisoCajas(txt) {
+  const n = $('#visorCuenta');
+  if (n) n.textContent = txt;
+}
+
+function pintarCajas() {
+  rafCajas = requestAnimationFrame(pintarCajas);
+
+  const cv = $('#visorCajas');
+  if (!cv) return;
+
+  // El canvas tiene que tener tantos píxeles reales como ocupa en pantalla,
+  // o las líneas salen borrosas en pantallas de alta densidad.
+  const r = cv.getBoundingClientRect();
+  const dpr = devicePixelRatio || 1;
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  if (!$('#chkCajas')?.checked) return;
+
+  // Saca de la cola el fotograma de cajas que ya toca mostrar.
+  const ahora = performance.now();
+  let marco = null;
+  while (cajasCola.length && cajasCola[0].t <= ahora) marco = cajasCola.shift();
+  if (marco) ultimoMarco = marco;
+  if (!ultimoMarco) return;
+
+  const cajas = ultimoMarco.cajas;
+  avisoCajas(cajas.length === 1 ? '1 persona' : `${cajas.length} personas`);
+
+  g.lineWidth = Math.max(2, 2 * dpr);
+  g.font = `${Math.round(13 * dpr)}px system-ui, sans-serif`;
+  g.textBaseline = 'top';
+
+  for (const c of cajas) {
+    const x = c.x * W, y = c.y * H, w = c.w * W, h = c.h * H;
+
+    // Un color por pista, estable: el mismo id mantiene el mismo tono
+    // mientras cruza, que es justo lo que se quiere poder comprobar.
+    const tono = (c.id * 67) % 360;
+    g.strokeStyle = `hsl(${tono} 85% 60%)`;
+    g.fillStyle   = `hsl(${tono} 85% 60%)`;
+
+    g.strokeRect(x, y, w, h);
+
+    const texto = c.nombre ? `#${c.id} ${c.nombre}` : `#${c.id}`;
+    const tw = g.measureText(texto).width + 10 * dpr;
+    const th = 19 * dpr;
+    // La etiqueta va encima de la caja, salvo que no quepa arriba.
+    const ty = y - th >= 0 ? y - th : y;
+    g.fillRect(x, ty, tw, th);
+    g.fillStyle = '#000';
+    g.fillText(texto, x + 5 * dpr, ty + 3 * dpr);
+  }
+}
 function cerrarConexion() {
   if (pc) { try { pc.close(); } catch {} pc = null; }
+  desconectarCajas();
+  ultimoMarco = null;
   const v = $('#visorVideo');
   if (v) { v.srcObject = null; }
 }
@@ -548,6 +739,81 @@ function cerrarVisor() {
 $('#btnCerrarVisor')?.addEventListener('click', cerrarVisor);
 $('#velo')?.addEventListener('click', e => { if (e.target.id === 'velo') cerrarVisor(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') cerrarVisor(); });
+
+/* ==========================================================================
+   MOMENTOS DE DETECCIÓN
+
+   Una imagen del instante en que alguien cruzó, con la caja de quien cruzó
+   dibujada encima. Es lo que contesta «¿y este conteo raro qué fue?».
+
+   Las imágenes vienen del aparato, no de Supabase. Son de personas
+   identificables y se quedan en el hotel; el aparato las poda solo por
+   número y por días.
+   ========================================================================== */
+async function cargarMomentos() {
+  const n = $('#momentos'), nota = $('#momentosNota');
+
+  if (DEMO) {
+    n.innerHTML = '<div class="vacio">En modo demostración no hay imágenes reales.</div>';
+    return;
+  }
+
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/capturas?n=12`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`el aparato respondió ${r.status}`);
+    const d = await r.json();
+
+    if (!d.activo) {
+      nota.textContent = '';
+      n.innerHTML = '<div class="vacio">Desactivado. No se está guardando ninguna imagen.</div>';
+      return;
+    }
+
+    nota.textContent = `se conservan ${d.retencion.maximo} como máximo, ${d.retencion.dias} días`;
+
+    if (!d.capturas.length) {
+      n.innerHTML = '<div class="vacio">Todavía no se ha detectado ningún cruce.</div>';
+      return;
+    }
+
+    n.innerHTML = d.capturas.map(c => {
+      const h = new Date(c.ts).toLocaleTimeString('es-PE',
+        { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const f = new Date(c.ts).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' });
+      const quien = c.personaNombre ? esc(c.personaNombre) : `Pista #${c.pista}`;
+      // Las cajas van en un overlay SVG en vez de quemarse en el JPEG: así
+      // la imagen guardada no está alterada, que es lo que se querría si
+      // alguna vez hay que enseñarla como prueba de algo.
+      const cajas = (c.cajas || []).map(b => `
+        <rect x="${(b.x * 100).toFixed(1)}%" y="${(b.y * 100).toFixed(1)}%"
+              width="${(b.w * 100).toFixed(1)}%" height="${(b.h * 100).toFixed(1)}%"
+              fill="none" stroke="${b.cruza ? 'var(--serie-2)' : 'rgba(255,255,255,.55)'}"
+              stroke-width="${b.cruza ? 3 : 2}" rx="2"/>`).join('');
+
+      return `
+        <button class="toma" data-img="${esc(c.archivo)}">
+          <div class="lienzo-wrap">
+            <img src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(c.archivo)}"
+                 alt="Detección de ${quien} a las ${h}" loading="lazy">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"
+                 style="position:absolute;inset:0;width:100%;height:100%">${cajas}</svg>
+          </div>
+          <div class="pie">
+            <div class="q">${quien}</div>
+            <div class="h">${f} · ${h} · ${esc(c.sentido || '')}</div>
+          </div>
+        </button>`;
+    }).join('');
+
+  } catch {
+    nota.textContent = '';
+    n.innerHTML = `<div class="vacio">${
+      location.protocol === 'https:'
+        ? 'No disponibles desde el panel publicado: las imágenes están en el aparato, en la red del hotel.'
+        : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?'
+    }</div>`;
+  }
+}
 
 function pintarFlujo() {
   const n = $('#flujo');

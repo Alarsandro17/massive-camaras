@@ -23,6 +23,7 @@ import { Nube } from './nube/nube.mjs';
 import { Transmision } from './nube/transmision.mjs';
 import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
+import { Capturas } from './capturas.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(AQUI, 'servicio.config.json'), 'utf8'));
@@ -34,7 +35,8 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const camaras = new Map();     // id -> {cfg, tracker, linea, ultimaDet, fps, estado, arrancada}
 const eventos = [];            // histórico en memoria
 let seq = 0;
-const oyentes = new Set();     // conexiones SSE
+const oyentes = new Set();     // conexiones SSE de eventos
+const mirones = new Set();     // conexiones SSE de pistas en vivo (visor)
 
 // --- reconocimiento facial (opcional, se apaga poniendo activo:false) ---
 const cfgRostros = cfg.rostros || {};
@@ -46,6 +48,18 @@ const rostros = cfgRostros.activo ? new Rostros({
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
   : null;
+
+// --- momentos de detección (opcional; apagado deja de guardar imágenes) ---
+const cfgCap = cfg.capturas || {};
+const capturas = cfgCap.activo ? new Capturas({
+  dir: path.join(AQUI, cfgCap.carpeta || 'capturas'),
+  ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
+  ancho: cfg.camaras?.[0]?.ancho || 640,
+  alto: cfg.camaras?.[0]?.alto || 360,
+  maximo: cfgCap.maximo ?? 200,
+  dias: cfgCap.dias ?? 7,
+  calidad: cfgCap.calidad ?? 6,
+}) : null;
 
 // --- capa nube (opcional: si no hay config, todo sigue funcionando local) ---
 const nube = new Nube(cfg.supabase || {});
@@ -75,6 +89,36 @@ function emitir(ev) {
       body: JSON.stringify(ev),
     }).catch(e => log('webhook falló:', url, e.message));
   }
+}
+
+/**
+ * Publica las cajas del frame recién procesado a quien esté mirando el vídeo.
+ *
+ * Va por un canal aparte del de eventos a propósito. Los eventos son pocos y
+ * valiosos — se guardan, se reintentan, se mandan a webhooks. Las cajas son
+ * muchas (5 por segundo y cámara) y desechables: la de hace un segundo no
+ * le importa a nadie. Mezclarlas obligaría a cada consumidor de la API a
+ * filtrar un chorro que no pidió, y llenaría el histórico de ruido.
+ *
+ * Solo se calculan si hay alguien suscrito, así que el coste es cero cuando
+ * nadie tiene el visor abierto, que es casi siempre.
+ */
+function emitirPistas(camaraId, ancho, alto, pistas, identidades) {
+  if (!mirones.size) return;
+
+  const cajas = pistas.map(p => ({
+    id: p.id,
+    // Normalizadas 0-1: el panel dibuja sobre un <video> cuyo tamaño en
+    // pantalla no conocemos ni queremos conocer.
+    x: p.caja.x / ancho, y: p.caja.y / alto,
+    w: p.caja.w / ancho, h: p.caja.h / alto,
+    score: +p.score.toFixed(2),
+    nombre: identidades?.get(p.id) || null,
+  }));
+
+  const linea = `event: pistas\ndata: ${JSON.stringify(
+    { camara: camaraId, ts: Date.now(), cajas })}\n\n`;
+  for (const r of mirones) { try { r.write(linea); } catch {} }
 }
 
 // ---------------------------------------------------------------- modelo
@@ -195,6 +239,10 @@ function arrancarCamara(c) {
     lbInfo: null,
     carasAhora: 0,
     reconocidos: 0,
+    // Nombre de quien se identificó, por pista. Se llena al cruzar y vive
+    // mientras la pista exista, para que el visor pueda rotular la caja sin
+    // volver a reconocer en cada frame.
+    identidades: new Map(),
     nFrame: 0,
     rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
   };
@@ -262,6 +310,14 @@ function arrancarCamara(c) {
           est.ultimoFrame = new Date().toISOString();
           est.nFrame++;
 
+          // Cajas al visor, y limpieza de los nombres de pistas que ya no están.
+          emitirPistas(c.id, c.ancho || 640, c.alto || 360, pistas, est.identidades);
+          if (est.identidades.size) {
+            const vivas = new Set(pistas.map(p => p.id));
+            for (const k of est.identidades.keys())
+              if (!vivas.has(k)) est.identidades.delete(k);
+          }
+
           // --- caras: a menos fps que el conteo -------------------------
           // No hace falta mirar la cara en cada frame. La persona está varios
           // segundos en escena y solo necesitamos UNA toma buena; a 2 fps
@@ -297,6 +353,26 @@ function arrancarCamara(c) {
               ev.personaNombre = quien.nombre;
               ev.similitud = quien.similitud;
               est.reconocidos++;
+              est.identidades.set(cr.id, quien.nombre);
+            }
+
+            // El momento. Se guarda el frame entero, no un recorte: para
+            // juzgar un conteo dudoso hace falta ver el contexto — quién más
+            // había, por dónde iba. La caja de quien cruzó va aparte, en el
+            // índice, y el panel la dibuja encima.
+            if (capturas) {
+              const anc = c.ancho || 640, alt = c.alto || 360;
+              ev.captura = capturas.guardar(frame, {
+                camara: c.id, nombre: c.nombre, ts: new Date().toISOString(),
+                sentido: cr.sentido, pista: cr.id,
+                persona: quien?.id ?? null, personaNombre: quien?.nombre ?? null,
+                aforo: est.linea.entradas - est.linea.salidas,
+                cajas: pistas.map(p => ({
+                  id: p.id, cruza: p.id === cr.id,
+                  x: p.caja.x / anc, y: p.caja.y / alt,
+                  w: p.caja.w / anc, h: p.caja.h / alt,
+                })),
+              });
             }
 
             emitir(ev);
@@ -452,6 +528,58 @@ http.createServer((req, res) => {
   }
 
   // --- Flujo en vivo (SSE) ---
+  // --- momentos de detección -------------------------------------------
+  if (ruta === '/api/v1/capturas' && req.method === 'GET') {
+    if (!capturas) return json(res, { activo: false, capturas: [] });
+    return json(res, {
+      activo: true,
+      retencion: { maximo: capturas.maximo, dias: capturas.dias },
+      descartadas: capturas.descartadas,
+      capturas: capturas.listar(
+        Number(url.searchParams.get('n')) || 24,
+        url.searchParams.get('camara')),
+    });
+  }
+
+  if (ruta === '/api/v1/capturas' && req.method === 'DELETE') {
+    if (!capturas) return json(res, { error: 'capturas desactivadas' }, 404);
+    const n = capturas.vaciar();
+    emitir({ tipo: 'capturas_borradas', cuantas: n });
+    return json(res, { borradas: n });
+  }
+
+  const mc = ruta.match(/^\/api\/v1\/capturas\/(.+)$/);
+  if (mc && req.method === 'GET') {
+    const p = capturas?.ruta(decodeURIComponent(mc[1]));
+    if (!p) return json(res, { error: 'captura no encontrada' }, 404);
+    try {
+      const img = fs.readFileSync(p);
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg', 'Content-Length': img.length,
+        'Access-Control-Allow-Origin': '*',
+        // Una captura nunca cambia, pero caduca: la cacheamos un rato y no
+        // para siempre, porque el archivo se borra al podar.
+        'Cache-Control': 'private, max-age=600',
+      });
+      return res.end(img);
+    } catch { return json(res, { error: 'captura no encontrada' }, 404); }
+  }
+
+  // --- cajas en vivo, para dibujar sobre el vídeo ------------------------
+  if (ruta === '/api/v1/pistas') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.write('retry: 3000\n\n');
+    mirones.add(res);
+    const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 20000);
+    req.on('close', () => { clearInterval(ping); mirones.delete(res); });
+    return;
+  }
+
   if (ruta === '/api/v1/stream') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -471,6 +599,9 @@ http.createServer((req, res) => {
     'GET  /api/v1/salud', 'GET  /api/v1/camaras', 'GET  /api/v1/camaras/:id',
     'POST /api/v1/camaras/:id/reiniciar', 'GET  /api/v1/eventos?desde=&camara=&tipo=',
     'GET  /api/v1/conteos', 'GET  /api/v1/stream (SSE)',
+    'GET  /api/v1/pistas (SSE, cajas en vivo)',
+    'GET  /api/v1/capturas?n=&camara=', 'GET  /api/v1/capturas/:archivo',
+    'DELETE /api/v1/capturas',
     'GET  /api/v1/personas', 'POST /api/v1/personas {camara,id,nombre,rol}',
     'DELETE /api/v1/personas/:id',
   ] }, 404);
