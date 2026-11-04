@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor · lado aplicación</title>
+<style>
+  :root{--bg:#0e1116;--panel:#161b22;--line:#262d38;--txt:#e6edf3;
+        --muted:#8b949e;--ok:#3fb950;--warn:#d29922;--accent:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;
+         gap:10px;align-items:center;flex-wrap:wrap}
+  h1{font-size:15px;margin:0}
+  .pill{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--line);color:var(--muted)}
+  .pill.on{background:rgba(63,185,80,.15);color:var(--ok)}
+  .pill.err{background:rgba(210,153,34,.15);color:var(--warn)}
+  main{padding:18px;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+  .caja{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .caja h2{font:600 11px/1 system-ui;text-transform:uppercase;letter-spacing:.11em;
+           color:var(--muted);margin:0;padding:13px 15px;border-bottom:1px solid var(--line)}
+  video{width:100%;aspect-ratio:16/9;background:#000;display:block}
+  .pie{padding:11px 15px;font:11.5px ui-monospace,Consolas,monospace;color:var(--muted)}
+  .pie b{color:var(--accent)}
+  .lat{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Visor · lo que iría en tu aplicación</h1>
+  <span class="pill" id="pApi">API: —</span>
+  <span class="pill" id="pRuta">ruta: —</span>
+</header>
+
+<main>
+  <div class="caja">
+    <h2>WebRTC · latencia sub-segundo</h2>
+    <video id="vRtc" autoplay muted playsinline></video>
+    <div class="pie">
+      Para monitoreo activo. <b id="sRtc">conectando…</b>
+      <span class="lat" id="rRtc"></span>
+    </div>
+  </div>
+
+  <div class="caja">
+    <h2>HLS · compatible con todo</h2>
+    <video id="vHls" autoplay muted playsinline controls></video>
+    <div class="pie">
+      4 líneas con hls.js. Retardo 5-15 s. <b id="sHls">conectando…</b>
+      <span class="lat" id="rHls"></span>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
+<script>
+const RUTA = new URLSearchParams(location.search).get('ruta') || 'hotel-plaza-lobby';
+const HOST = location.hostname || 'localhost';
+const $ = id => document.getElementById(id);
+const pill = (i,t,c) => { $(i).textContent = t; $(i).className = 'pill ' + (c||''); };
+$('pRuta').textContent = 'ruta: ' + RUTA;
+
+// ---------------------------------------------------------------- HLS
+// Esto es todo lo que hace falta para ver la cámara en la app.
+const hls = new Hls({ lowLatencyMode: true });
+hls.loadSource(`http://${HOST}:8888/${RUTA}/index.m3u8`);
+hls.attachMedia($('vHls'));
+// El navegador puede rechazar el autoplay; reintenta también en 'canplay'.
+const arrancarHls = () => $('vHls').play()
+  .then(() => $('sHls').textContent = 'reproduciendo')
+  .catch(() => $('sHls').textContent = 'pulsa play (autoplay bloqueado)');
+hls.on(Hls.Events.MANIFEST_PARSED, arrancarHls);
+$('vHls').addEventListener('canplay', arrancarHls, { once: true });
+hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) $('sHls').textContent = 'error: ' + d.details; });
+
+// ---------------------------------------------------------------- WebRTC (WHEP)
+// MediaMTX habla WHEP: una sola petición HTTP con el SDP y listo.
+async function webrtc() {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.ontrack = e => { $('vRtc').srcObject = e.streams[0]; $('sRtc').textContent = 'reproduciendo'; };
+
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(ok => {
+    if (pc.iceGatheringState === 'complete') return ok();
+    pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && ok());
+    setTimeout(ok, 2500);
+  });
+
+  const r = await fetch(`http://${HOST}:8889/${RUTA}/whep`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/sdp' },
+    body: pc.localDescription.sdp,
+  });
+  if (!r.ok) { $('sRtc').textContent = 'error HTTP ' + r.status; return; }
+  await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+}
+webrtc().catch(e => $('sRtc').textContent = 'error: ' + e.message);
+
+// ------------------------------------------------- estado de las cámaras
+// Pedimos a NUESTRO backend, no a MediaMTX directamente: su API no admite
+// peticiones del navegador, y sus credenciales no deben salir del servidor.
+async function estado() {
+  try {
+    const j = await (await fetch('/api/camaras')).json();
+    if (j.error) return pill('pApi', 'API: ' + j.error, 'err');
+    const vivas = j.camaras.filter(c => c.enLinea);
+    pill('pApi', `API: ${vivas.length}/${j.total} en línea`, vivas.length ? 'on' : 'err');
+  } catch { pill('pApi', 'API: inalcanzable', 'err'); }
+}
+estado(); setInterval(estado, 3000);
+
+// Buffer de cada vía, para que se vea la diferencia de latencia
+setInterval(() => {
+  for (const [v, s] of [['vRtc','rRtc'],['vHls','rHls']]) {
+    const el = $(v);
+    if (el.buffered.length) {
+      const atraso = el.buffered.end(el.buffered.length - 1) - el.currentTime;
+      $(s).textContent = ` · buffer ${atraso.toFixed(1)} s`;
+    }
+  }
+}, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MASSIVE CAMARAS</title>
+
+<!--
+  MASSIVE CAMARAS · panel de control
+
+  Archivo único, sin build. Se sube tal cual a Vercel.
+
+  La anon key va aquí a propósito: es pública por diseño. Lo que protege los
+  datos es la seguridad a nivel de fila (RLS) del esquema, que filtra por hotel
+  según el usuario que ha iniciado sesión. La service key NUNCA debe aparecer
+  en este archivo: esa vive solo en el aparato del hotel.
+-->
+<script>
+  const SUPABASE_URL  = 'https://bisuyurjkqccamizpkbr.supabase.co';
+  const SUPABASE_ANON = 'sb_publishable_eQutwDxbV83fay8cikrnpA_WCScI-cD';
+
+  // Servidor de medios para el video en vivo.
+  //
+  // En local apunta al MediaMTX que corre junto al aparato. En producción
+  // cada cámara publica su propia URL en la columna `video_url` cuando el
+  // aparato arranca la transmisión bajo demanda, y esa gana sobre esta.
+  //
+  // OJO: si publicas el panel en Vercel (HTTPS) esto tiene que ser HTTPS
+  // también, o el navegador bloqueará la conexión por contenido mixto.
+  const MEDIA_BASE = 'http://localhost:8889';
+</script>
+
+<style>
+  :root {
+    color-scheme: light;
+    --fondo:        #f4f4f1;
+    --superficie:   #fcfcfb;
+    --borde:        #e3e2dd;
+    --tinta:        #0b0b0b;
+    --tinta-2:      #52514e;
+    --tinta-3:      #8a8880;
+    --serie-1:      #2a78d6;   /* entradas */
+    --serie-2:      #eb6834;   /* salidas  */
+    --ok:           #008300;
+    --mal:          #e34948;
+    --r:            10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --fondo:      #121211;
+      --superficie: #1a1a19;
+      --borde:      #2e2e2b;
+      --tinta:      #f0efec;
+      --tinta-2:    #c3c2b7;
+      --tinta-3:    #85847c;
+      --serie-1:    #3987e5;
+      --serie-2:    #d95926;
+      --ok:         #4caf50;
+      --mal:        #e66767;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --fondo:#121211; --superficie:#1a1a19; --borde:#2e2e2b;
+    --tinta:#f0efec; --tinta-2:#c3c2b7; --tinta-3:#85847c;
+    --serie-1:#3987e5; --serie-2:#d95926; --ok:#4caf50; --mal:#e66767;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--fondo); color: var(--tinta);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .oculto { display: none !important; }
+
+  /* ---------------------------------------------------------- cabecera */
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 14px 20px; background: var(--superficie);
+    border-bottom: 1px solid var(--borde);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .marca { font-weight: 700; letter-spacing: .04em; font-size: 15px; }
+  .marca span { color: var(--tinta-3); font-weight: 500; }
+  .crece { flex: 1; }
+  .hotel { color: var(--tinta-2); font-size: 14px; }
+  button {
+    font: inherit; font-size: 14px; cursor: pointer;
+    background: var(--superficie); color: var(--tinta);
+    border: 1px solid var(--borde); border-radius: 8px; padding: 7px 12px;
+  }
+  button:hover { border-color: var(--tinta-3); }
+  button.principal {
+    background: var(--serie-1); color: #fff; border-color: transparent; font-weight: 600;
+  }
+  button.principal:hover { filter: brightness(1.08); }
+
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 60px; }
+
+  /* ------------------------------------------------------------ tarjetas */
+  .rejilla { display: grid; gap: 14px; }
+  .cifras {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    margin-bottom: 18px;
+  }
+  .tarjeta {
+    background: var(--superficie); border: 1px solid var(--borde);
+    border-radius: var(--r); padding: 16px 18px;
+  }
+  .etiqueta {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--tinta-3); font-weight: 600; margin-bottom: 8px;
+  }
+  .numero { font-size: 34px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; }
+  .numero.chico { font-size: 26px; }
+  .pie { font-size: 13px; color: var(--tinta-2); margin-top: 6px; }
+  .punto { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .punto.si { background: var(--ok); }
+  .punto.no { background: var(--mal); }
+
+  /* ------------------------------------------------------------ gráfico */
+  .panel-graf { margin-bottom: 18px; }
+  .titulo-fila { display: flex; align-items: baseline; gap: 14px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .leyenda { display: flex; gap: 14px; font-size: 13px; color: var(--tinta-2); margin-left: auto; }
+  .leyenda i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .eje { stroke: var(--borde); stroke-width: 1; }
+  .rejilla-y { stroke: var(--borde); stroke-width: 1; stroke-dasharray: 2 4; }
+  .tic { fill: var(--tinta-3); font-size: 11px; }
+  .barra { transition: opacity .12s; }
+  .cols:hover .barra { opacity: .45; }
+  .cols .col:hover .barra { opacity: 1; }
+  .zona { fill: transparent; }
+
+  /* --------------------------------------------------------------- lista */
+  .dos { grid-template-columns: 1.1fr .9fr; align-items: start; }
+  @media (max-width: 860px) { .dos { grid-template-columns: 1fr; } }
+  .flujo { max-height: 420px; overflow-y: auto; }
+  .ev {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 0; border-bottom: 1px solid var(--borde); font-size: 14px;
+  }
+  .ev:last-child { border-bottom: 0; }
+  .ev .hora { color: var(--tinta-3); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 58px; }
+  .pastilla {
+    font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid; white-space: nowrap;
+  }
+  .pastilla.entrada { color: var(--serie-1); border-color: var(--serie-1); }
+  .pastilla.salida  { color: var(--serie-2); border-color: var(--serie-2); }
+  .pastilla.aviso   { color: var(--mal);     border-color: var(--mal); }
+  .quien { font-weight: 600; }
+  .vacio { color: var(--tinta-3); padding: 24px 0; text-align: center; font-size: 14px; }
+
+  /* ------------------------------------------------------------- video */
+  .fila-cam { cursor: pointer; }
+  .fila-cam:hover { background: color-mix(in srgb, var(--tinta) 4%, transparent); }
+  .ver { font-size: 12px; color: var(--serie-1); font-weight: 600; white-space: nowrap; }
+  .velo {
+    position: fixed; inset: 0; background: rgba(0,0,0,.72);
+    display: grid; place-items: center; padding: 20px; z-index: 50;
+    backdrop-filter: blur(3px);
+  }
+  .visor { width: min(960px, 100%); }
+  .visor-barra { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; color: #fff; }
+  .visor-barra .t { font-weight: 650; }
+  .visor-barra .e { font-size: 13px; opacity: .75; }
+  .visor video {
+    width: 100%; aspect-ratio: 16/9; background: #000;
+    border-radius: var(--r); display: block;
+  }
+  .visor button { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.25); }
+  .visor button:hover { background: rgba(255,255,255,.2); }
+
+  /* --------------------------------------------------------------- login */
+  .entrada-wrap { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+  .caja { width: 100%; max-width: 360px; }
+  .caja .marca { font-size: 20px; margin-bottom: 4px; }
+  .caja p { color: var(--tinta-2); font-size: 14px; margin: 0 0 20px; }
+  label { display: block; font-size: 13px; color: var(--tinta-2); margin: 12px 0 5px; }
+  input {
+    width: 100%; font: inherit; padding: 9px 11px; border-radius: 8px;
+    border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta);
+  }
+  input:focus { outline: 2px solid var(--serie-1); outline-offset: -1px; }
+  .caja button { width: 100%; margin-top: 18px; padding: 10px; }
+  .error { color: var(--mal); font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .aviso-config {
+    background: color-mix(in srgb, var(--mal) 10%, transparent);
+    border: 1px solid var(--mal); color: var(--tinta);
+    border-radius: var(--r); padding: 14px 16px; font-size: 14px; margin-bottom: 18px;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+</style>
+</head>
+<body>
+
+<!-- ======================================================= INICIAR SESIÓN -->
+<div id="vistaEntrada" class="entrada-wrap">
+  <div class="caja">
+    <div class="marca">MASSIVE <span>CAMARAS</span></div>
+    <p>Conteo de personas en tiempo real</p>
+    <div id="avisoConfig" class="aviso-config oculto">
+      Falta configurar las claves de Supabase en <code>index.html</code>.
+    </div>
+    <form id="formEntrada">
+      <label for="correo">Correo</label>
+      <input id="correo" type="email" autocomplete="username" required>
+      <label for="clave">Contraseña</label>
+      <input id="clave" type="password" autocomplete="current-password" required>
+      <button class="principal" type="submit">Entrar</button>
+      <div class="error" id="errorEntrada"></div>
+    </form>
+  </div>
+</div>
+
+<!-- ============================================================= PANEL -->
+<div id="vistaPanel" class="oculto">
+  <header>
+    <div class="marca">MASSIVE <span>CAMARAS</span></div>
+    <div class="hotel" id="nombreHotel">—</div>
+    <div class="crece"></div>
+    <button id="btnTema" title="Cambiar tema">◐</button>
+    <button id="btnSalir">Salir</button>
+  </header>
+
+  <main>
+    <div class="rejilla cifras">
+      <div class="tarjeta">
+        <div class="etiqueta">Aforo ahora</div>
+        <div class="numero" id="cifraAforo">—</div>
+        <div class="pie" id="pieAforo">personas dentro</div>
+      </div>
+      <div class="tarjeta">
+        <div class="etiqueta">Entradas hoy</div>
+        <div class="numero chico" id="cifraEntradas">—</div>
+      </div>
+      <div class="tarjeta">
+        <div class="etiqueta">Salidas hoy</div>
+        <div class="numero chico" id="cifraSalidas">—</div>
+      </div>
+      <div class="tarjeta">
+        <div class="etiqueta">Cámaras</div>
+        <div class="numero chico" id="cifraCamaras">—</div>
+        <div class="pie" id="pieCamaras"></div>
+      </div>
+    </div>
+
+    <div class="tarjeta panel-graf">
+      <div class="titulo-fila">
+        <h2>Flujo por hora · hoy</h2>
+        <div class="leyenda">
+          <span><i style="background:var(--serie-1)"></i>Entradas</span>
+          <span><i style="background:var(--serie-2)"></i>Salidas</span>
+        </div>
+      </div>
+      <div id="contGrafico"></div>
+    </div>
+
+    <div class="rejilla dos">
+      <div class="tarjeta">
+        <h2 style="margin-bottom:12px">Actividad en vivo</h2>
+        <div class="flujo" id="flujo"><div class="vacio">Esperando eventos…</div></div>
+      </div>
+      <div class="tarjeta">
+        <h2 style="margin-bottom:12px">Cámaras</h2>
+        <div id="listaCamaras"><div class="vacio">—</div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ============================================================= VISOR -->
+<div id="velo" class="velo oculto">
+  <div class="visor">
+    <div class="visor-barra">
+      <span class="t" id="visorTitulo">—</span>
+      <span class="e" id="visorEstado">conectando…</span>
+      <span class="crece"></span>
+      <button id="btnCerrarVisor">Cerrar</button>
+    </div>
+    <video id="visorVideo" autoplay muted playsinline></video>
+  </div>
+</div>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const $ = s => document.querySelector(s);
+
+// Modo demostración: ?demo=1 llena el panel con datos verosímiles, sin tocar
+// Supabase. Sirve para enseñar el producto a un cliente antes de instalar
+// nada, y para revisar el diseño sin depender de que haya eventos reales.
+const DEMO = new URLSearchParams(location.search).has('demo');
+
+const sinConfigurar = !DEMO && (!SUPABASE_URL || SUPABASE_URL.startsWith('PEGA-AQUI'));
+if (sinConfigurar) {
+  $('#avisoConfig').classList.remove('oculto');
+  $('#formEntrada').style.display = 'none';
+}
+const sb = (DEMO || sinConfigurar) ? null : createClient(SUPABASE_URL, SUPABASE_ANON);
+
+// --------------------------------------------------------------- tema
+const btnTema = $('#btnTema');
+btnTema?.addEventListener('click', () => {
+  const ahora = document.documentElement.getAttribute('data-theme');
+  const nuevo = ahora === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', nuevo);
+  try { localStorage.setItem('tema', nuevo); } catch {}
+  pintarGrafico();   // el SVG lee las variables al dibujar, hay que rehacerlo
+});
+try {
+  const g = localStorage.getItem('tema');
+  if (g) document.documentElement.setAttribute('data-theme', g);
+} catch {}
+
+// --------------------------------------------------------------- sesión
+$('#formEntrada')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  $('#errorEntrada').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({
+    email: $('#correo').value.trim(), password: $('#clave').value,
+  });
+  if (error) $('#errorEntrada').textContent = traducir(error.message);
+});
+$('#btnSalir')?.addEventListener('click', () => sb.auth.signOut());
+
+const traducir = m =>
+  /invalid login/i.test(m) ? 'Correo o contraseña incorrectos.'
+  : /email not confirmed/i.test(m) ? 'Falta confirmar el correo.'
+  : m;
+
+if (sb) {
+  sb.auth.onAuthStateChange((_e, sesion) => {
+    const dentro = !!sesion;
+    $('#vistaEntrada').classList.toggle('oculto', dentro);
+    $('#vistaPanel').classList.toggle('oculto', !dentro);
+    if (dentro) arrancar(); else pararRealtime();
+  });
+  sb.auth.getSession();
+}
+
+// --------------------------------------------------------------- demo
+function arrancarDemo() {
+  $('#vistaEntrada').classList.add('oculto');
+  $('#vistaPanel').classList.remove('oculto');
+  $('#nombreHotel').textContent = 'Hotel Plaza · demostración';
+
+  camaras = [
+    { id:'lobby', nombre:'Lobby principal', ubicacion:'Planta baja',
+      estado:'activa', personas:3, fps:5, entradas:47, salidas:39 },
+    { id:'recepcion', nombre:'Recepción', ubicacion:'Planta baja',
+      estado:'activa', personas:1, fps:5, entradas:31, salidas:28 },
+  ];
+
+  // Curva de un día de hotel: pico de salida por la mañana, de entrada al
+  // anochecer. Inventada, pero con la forma que tiene de verdad.
+  const perfil = { 7:[2,6], 8:[3,9], 9:[4,7], 10:[5,4], 11:[6,3], 12:[8,5],
+                   13:[7,6], 14:[5,4], 15:[6,3], 16:[7,4], 17:[9,5], 18:[11,4],
+                   19:[13,6], 20:[10,7], 21:[6,5], 22:[4,3] };
+  const nombres = ['Ana Quispe','Luis Ramírez','Carmen Díaz', null, null, null, null];
+  const hoy = new Date(); hoy.setMinutes(0,0,0);
+  eventos = [];
+  let n = 0;
+  for (const [h, [ent, sal]] of Object.entries(perfil)) {
+    if (+h > new Date().getHours()) continue;
+    // Entradas y salidas intercaladas, no en bloque: así el flujo en vivo
+    // se parece a lo que se ve de verdad.
+    const mezcla = [...Array(ent).fill('entrada'), ...Array(sal).fill('salida')]
+      .map((v, i) => ({ v, o: (i * 7 + ent * 3) % (ent + sal) }))
+      .sort((a, b) => a.o - b.o).map(x => x.v);
+    for (let i = 0; i < mezcla.length; i++) {
+      const t = new Date(hoy); t.setHours(+h, Math.floor(i * 60 / mezcla.length), (i * 17) % 60);
+      const quien = nombres[(n * 3) % nombres.length];
+      eventos.push({
+        id: ++n, tipo: 'cruce', camara_id: i % 3 ? 'lobby' : 'recepcion',
+        sentido: mezcla[i],
+        persona: quien ? quien.toLowerCase().replace(/\s/g, '-') : null,
+        persona_nombre: quien, similitud: quien ? 0.41 + (n % 30) / 100 : null,
+        ts: t.toISOString(),
+      });
+    }
+  }
+  eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  pintarCamaras(); pintarFlujo(); pintarCifras(); pintarGrafico();
+}
+
+// --------------------------------------------------------------- estado
+let camaras = [], eventos = [], canal = null;
+
+const inicioDeHoy = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
+
+async function arrancar() {
+  const { data: hoteles } = await sb.from('hoteles').select('nombre').limit(1);
+  $('#nombreHotel').textContent = hoteles?.[0]?.nombre || '';
+  await Promise.all([cargarCamaras(), cargarEventos()]);
+  escuchar();
+}
+
+async function cargarCamaras() {
+  const { data } = await sb.from('camaras').select('*').order('nombre');
+  camaras = data || [];
+  pintarCamaras();
+  pintarCifras();
+}
+
+async function cargarEventos() {
+  const { data } = await sb.from('eventos').select('*')
+    .gte('ts', inicioDeHoy().toISOString())
+    .order('ts', { ascending: false }).limit(500);
+  eventos = data || [];
+  pintarFlujo();
+  pintarCifras();
+  pintarGrafico();
+}
+
+/**
+ * Realtime en vez de sondeo: el aparato escribe y el panel se entera en el
+ * acto. RLS se aplica también aquí, así que cada hotel solo recibe lo suyo.
+ */
+function escuchar() {
+  pararRealtime();
+  canal = sb.channel('massive')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'eventos' }, ({ new: e }) => {
+      eventos.unshift(e);
+      if (eventos.length > 500) eventos.pop();
+      pintarFlujo(); pintarCifras(); pintarGrafico();
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
+      const i = camaras.findIndex(x => x.id === c.id);
+      if (i >= 0) camaras[i] = c; else camaras.push(c);
+      pintarCamaras(); pintarCifras();
+    })
+    .subscribe();
+}
+function pararRealtime() { if (canal) { sb.removeChannel(canal); canal = null; } }
+
+// --------------------------------------------------------------- pintado
+function pintarCifras() {
+  const cruces = eventos.filter(e => e.tipo === 'cruce');
+  const ent = cruces.filter(e => e.sentido === 'entrada').length;
+  const sal = cruces.filter(e => e.sentido === 'salida').length;
+  // El aforo real lo lleva el aparato; aquí sumamos lo que reportan las cámaras.
+  const aforo = camaras.reduce((a, c) => a + ((c.entradas || 0) - (c.salidas || 0)), 0);
+
+  $('#cifraEntradas').textContent = ent;
+  $('#cifraSalidas').textContent = sal;
+  // Un aforo negativo significa que se contaron salidas de gente que ya
+  // estaba dentro antes de encender. Mostrar "-3" confunde; mostramos 0.
+  $('#cifraAforo').textContent = Math.max(0, aforo);
+  $('#pieAforo').textContent = aforo < 0
+    ? 'personas dentro · hubo salidas previas al arranque'
+    : 'personas dentro';
+
+  const activas = camaras.filter(c => c.estado === 'activa').length;
+  $('#cifraCamaras').textContent = `${activas}/${camaras.length}`;
+  $('#pieCamaras').textContent = activas === camaras.length ? 'todas en línea' : 'alguna caída';
+}
+
+function pintarCamaras() {
+  const n = $('#listaCamaras');
+  if (!camaras.length) { n.innerHTML = '<div class="vacio">Ninguna cámara registrada.</div>'; return; }
+  n.innerHTML = camaras.map(c => `
+    <div class="ev fila-cam" data-cam="${esc(c.id)}">
+      <span class="punto ${c.estado === 'activa' ? 'si' : 'no'}"></span>
+      <div style="flex:1">
+        <div style="font-weight:600">${esc(c.nombre)}</div>
+        <div style="font-size:12px;color:var(--tinta-3)">
+          ${esc(c.ubicacion || '')}${c.ubicacion ? ' · ' : ''}${c.personas ?? 0} ahora · ${c.fps ?? 0} fps
+        </div>
+      </div>
+      <div style="text-align:right;font-size:13px;color:var(--tinta-2);font-variant-numeric:tabular-nums">
+        ${c.entradas ?? 0} ↓ · ${c.salidas ?? 0} ↑
+      </div>
+      ${c.estado === 'activa' ? '<span class="ver">Ver ▸</span>' : ''}
+    </div>`).join('');
+
+  n.querySelectorAll('.fila-cam').forEach(f => f.addEventListener('click', () => {
+    const c = camaras.find(x => x.id === f.dataset.cam);
+    if (c && c.estado === 'activa') abrirVisor(c);
+  }));
+}
+
+// --------------------------------------------------------------- visor
+let pc = null;
+
+/**
+ * Video en vivo por WHEP (WebRTC sobre HTTP).
+ *
+ * Usamos WHEP en vez de meter el reproductor de MediaMTX en un iframe para
+ * quedarnos con un <video> normal, que podemos estilar y controlar. Y WebRTC
+ * en vez de HLS porque HLS añade varios segundos de retraso: para vigilancia,
+ * ver lo que pasó hace 10 segundos no sirve de mucho.
+ */
+async function abrirVisor(c) {
+  $('#visorTitulo').textContent = c.nombre;
+  $('#visorEstado').textContent = 'conectando…';
+  $('#velo').classList.remove('oculto');
+
+  // La URL que publica el aparato manda; si no hay, el MediaMTX local.
+  const base = c.video_url || `${MEDIA_BASE}/${c.id}`;
+  const whep = base.replace(/\/$/, '') + '/whep';
+
+  cerrarConexion();
+  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+
+  pc.ontrack = e => {
+    // Algunos navegadores entregan el track sin streams asociados.
+    $('#visorVideo').srcObject = e.streams[0] || new MediaStream([e.track]);
+    $('#visorVideo').play().catch(() => {});
+    $('#visorEstado').textContent = 'en vivo';
+  };
+  pc.onconnectionstatechange = () => {
+    if (!pc) return;
+    if (pc.connectionState === 'failed') $('#visorEstado').textContent = 'sin conexión';
+  };
+
+  try {
+    const oferta = await pc.createOffer();
+    await pc.setLocalDescription(oferta);
+    const r = await fetch(whep, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: pc.localDescription.sdp,
+    });
+    if (!r.ok) throw new Error(`el servidor de medios respondió ${r.status}`);
+    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+  } catch (e) {
+    $('#visorEstado').textContent = 'no se pudo conectar: ' + e.message;
+  }
+}
+
+function cerrarConexion() {
+  if (pc) { try { pc.close(); } catch {} pc = null; }
+  const v = $('#visorVideo');
+  if (v) { v.srcObject = null; }
+}
+
+function cerrarVisor() {
+  cerrarConexion();
+  $('#velo').classList.add('oculto');
+}
+$('#btnCerrarVisor')?.addEventListener('click', cerrarVisor);
+$('#velo')?.addEventListener('click', e => { if (e.target.id === 'velo') cerrarVisor(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') cerrarVisor(); });
+
+function pintarFlujo() {
+  const n = $('#flujo');
+  if (!eventos.length) { n.innerHTML = '<div class="vacio">Sin eventos hoy.</div>'; return; }
+  n.innerHTML = eventos.slice(0, 60).map(e => {
+    const h = new Date(e.ts).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (e.tipo !== 'cruce') return `
+      <div class="ev"><span class="hora">${h}</span>
+        <span class="pastilla aviso">${esc(e.tipo.replace(/_/g, ' '))}</span>
+        <span style="color:var(--tinta-2)">${esc(e.camara_id)}</span></div>`;
+    return `
+      <div class="ev">
+        <span class="hora">${h}</span>
+        <span class="pastilla ${e.sentido}">${e.sentido}</span>
+        <span style="flex:1">
+          ${e.persona_nombre
+            ? `<span class="quien">${esc(e.persona_nombre)}</span>
+               <span style="color:var(--tinta-3);font-size:12px"> · ${Number(e.similitud).toFixed(2)}</span>`
+            : `<span style="color:var(--tinta-3)">sin identificar</span>`}
+        </span>
+        <span style="color:var(--tinta-3);font-size:12px">${esc(e.camara_id)}</span>
+      </div>`;
+  }).join('');
+}
+
+/**
+ * Barras agrupadas por hora. SVG a mano en vez de una librería: son dos
+ * series y doce barras, y así el panel no arrastra 300 KB de dependencia.
+ */
+function pintarGrafico() {
+  const cont = $('#contGrafico');
+  if (!cont) return;
+
+  const porHora = new Map();
+  for (const e of eventos) {
+    if (e.tipo !== 'cruce') continue;
+    const h = new Date(e.ts).getHours();
+    if (!porHora.has(h)) porHora.set(h, { ent: 0, sal: 0 });
+    porHora.get(h)[e.sentido === 'entrada' ? 'ent' : 'sal']++;
+  }
+
+  const horaAhora = new Date().getHours();
+  const desde = Math.max(0, Math.min(horaAhora - 11, 12));
+  const horas = Array.from({ length: Math.max(12, horaAhora - desde + 1) }, (_, i) => desde + i)
+                     .filter(h => h <= 23);
+  const datos = horas.map(h => ({ h, ...(porHora.get(h) || { ent: 0, sal: 0 }) }));
+  const tope = Math.max(4, ...datos.map(d => Math.max(d.ent, d.sal)));
+
+  const W = 900, H = 260, M = { t: 14, r: 10, b: 28, l: 34 };
+  const ancho = W - M.l - M.r, alto = H - M.t - M.b;
+  const paso = ancho / datos.length;
+  const bw = Math.max(5, Math.min(16, paso / 2 - 3));   // 2px de hueco entre barras
+  const y = v => M.t + alto - (v / tope) * alto;
+
+  // Escala Y: 4 marcas, siempre enteras (son personas, no decimales)
+  const pasoY = Math.max(1, Math.ceil(tope / 4));
+  const marcas = []; for (let v = 0; v <= tope; v += pasoY) marcas.push(v);
+
+  const barra = (x, v, color) => {
+    if (!v) return '';
+    const h = alto - (y(v) - M.t);
+    const r = Math.min(4, h / 2);   // extremo redondeado, anclado a la base
+    return `<path class="barra" fill="${color}" d="
+      M${x} ${M.t + alto} L${x} ${y(v) + r}
+      Q${x} ${y(v)} ${x + r} ${y(v)} L${x + bw - r} ${y(v)}
+      Q${x + bw} ${y(v)} ${x + bw} ${y(v) + r} L${x + bw} ${M.t + alto} Z"/>`;
+  };
+
+  cont.innerHTML = `
+  <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas y salidas por hora">
+    ${marcas.map(v => `
+      <line class="rejilla-y" x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="tic" x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+    <line class="eje" x1="${M.l}" x2="${W - M.r}" y1="${M.t + alto}" y2="${M.t + alto}"/>
+    <g class="cols">
+      ${datos.map((d, i) => {
+        const x0 = M.l + i * paso + (paso - bw * 2 - 2) / 2;
+        return `<g class="col">
+          <rect class="zona" x="${M.l + i * paso}" y="${M.t}" width="${paso}" height="${alto}">
+            <title>${String(d.h).padStart(2, '0')}:00 — ${d.ent} entradas, ${d.sal} salidas</title>
+          </rect>
+          ${barra(x0, d.ent, 'var(--serie-1)')}
+          ${barra(x0 + bw + 2, d.sal, 'var(--serie-2)')}
+          <text class="tic" x="${M.l + i * paso + paso / 2}" y="${H - 8}" text-anchor="middle">${String(d.h).padStart(2, '0')}</text>
+        </g>`;
+      }).join('')}
+    </g>
+  </svg>`;
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// Al final del módulo a propósito: `camaras` y `eventos` se declaran con let
+// más arriba, y llamar antes caería en la zona muerta temporal.
+if (DEMO) arrancarDemo();
+</script>
+</body>
+</html>

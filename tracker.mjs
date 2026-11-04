@@ -1,0 +1,337 @@
+// Seguimiento multi-objeto al estilo ByteTrack, más línea de conteo.
+//
+// Con un añadido sobre el ByteTrack original: re-identificación por el color
+// de la ropa. ByteTrack solo mira posición y solape, así que una oclusión de
+// un segundo le hace perder la pista y crear otra con id nuevo — y para el
+// conteo eso es una persona que nunca existió. Ver apariencia.mjs.
+//
+// POR QUÉ HACE FALTA: un detector dice "hay 2 personas en este frame".
+// No dice si son las MISMAS dos del frame anterior. Sin eso no se puede contar:
+// solo se puede saber cuántas hay ahora mismo.
+//
+// La idea central de ByteTrack: NO tirar las detecciones de baja confianza.
+// Se asocian primero las de alta confianza, y con las sobrantes de baja
+// confianza se rescatan las pistas que quedaron sin pareja. Es lo que salva
+// a una persona parcialmente tapada, que es justo cuando el detector duda.
+
+import { parecido, mezclar } from './apariencia.mjs';
+
+/** Intersección sobre unión de dos cajas {x,y,w,h}. */
+function iou(a, b) {
+  const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  if (!inter) return 0;
+  return inter / (a.w * a.h + b.w * b.h - inter);
+}
+
+const centro = c => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
+
+/** Emparejamiento voraz por IoU: suficiente y mucho más simple que Hungarian. */
+function emparejar(pistas, dets, iouMin) {
+  const pares = [];
+  for (let i = 0; i < pistas.length; i++)
+    for (let j = 0; j < dets.length; j++) {
+      const v = iou(pistas[i].caja, dets[j].caja);
+      if (v >= iouMin) pares.push({ i, j, v });
+    }
+  pares.sort((a, b) => b.v - a.v);
+
+  const usadaP = new Set(), usadaD = new Set(), match = [];
+  for (const p of pares) {
+    if (usadaP.has(p.i) || usadaD.has(p.j)) continue;
+    usadaP.add(p.i); usadaD.add(p.j);
+    match.push(p);
+  }
+  return {
+    match,
+    pistasLibres: pistas.map((_, i) => i).filter(i => !usadaP.has(i)),
+    detsLibres: dets.map((_, j) => j).filter(j => !usadaD.has(j)),
+  };
+}
+
+export class Tracker {
+  /**
+   * @param {object} op
+   * @param {number} op.alto        confianza para iniciar una pista nueva (def. 0.5)
+   * @param {number} op.bajo        confianza mínima para rescatar una pista (def. 0.2)
+   * @param {number} op.iouMin      solape mínimo para considerar que es la misma persona (def. 0.15)
+   * @param {number} op.segPerdido  segundos sin verla antes de darla por ida (def. 2)
+   * @param {number} op.minAciertos  detecciones seguidas antes de confirmarla (def. 2)
+   * @param {number} op.parecidoMin  parecido de ropa para dar dos vistas por la
+   *   misma persona (def. 0.55). Subirlo = menos confusiones entre gente
+   *   distinta, pero más ids partidos; bajarlo, al revés.
+   * @param {number} op.segMemoria   cuánto se recuerda a una pista perdida para
+   *   poder resucitarla (def. 8 s). Es la ventana en la que alguien puede
+   *   quedar tapado y volver siendo el mismo.
+   */
+  constructor(op = {}) {
+    this.alto = op.alto ?? 0.5;
+    this.bajo = op.bajo ?? 0.2;
+    this.iouMin = op.iouMin ?? 0.15;
+    this.segPerdido = op.segPerdido ?? 2;
+    this.minAciertos = op.minAciertos ?? 2;
+    this.parecidoMin = op.parecidoMin ?? 0.55;
+    this.segMemoria = op.segMemoria ?? 8;
+    this.pistas = [];
+    this.memoria = [];        // pistas retiradas que aún podrían volver
+    this.resucitadas = 0;     // cuántas veces evitamos inventar una persona
+    this._sig = 1;
+  }
+
+  /**
+   * @param {Array} dets  [{score, caja:{x,y,w,h}}]
+   * @param {number} dt   segundos desde la última llamada
+   * @returns {Array} pistas confirmadas [{id, caja, score, estela}]
+   */
+  actualizar(dets, dt) {
+    // 1. Predicción: mueve cada caja según su velocidad. A pocos FPS esto es
+    //    lo que mantiene el solape, porque la persona se desplaza bastante
+    //    entre una inferencia y la siguiente.
+    for (const p of this.pistas) {
+      p.caja = { ...p.caja, x: p.caja.x + p.vx * dt, y: p.caja.y + p.vy * dt };
+      p.sinVer += dt;
+    }
+
+    const altas = dets.filter(d => d.score >= this.alto);
+    const bajas = dets.filter(d => d.score < this.alto && d.score >= this.bajo);
+
+    // 2. Primera pasada: pistas contra detecciones de ALTA confianza.
+    const r1 = emparejar(this.pistas, altas, this.iouMin);
+    for (const m of r1.match) this._asignar(this.pistas[m.i], altas[m.j], dt);
+
+    // 3. Segunda pasada — el truco de ByteTrack: las pistas que quedaron
+    //    huérfanas se intentan rescatar con detecciones de BAJA confianza.
+    const huerfanas = r1.pistasLibres.map(i => this.pistas[i]);
+    const r2 = emparejar(huerfanas, bajas, this.iouMin * 0.7);
+    for (const m of r2.match) this._asignar(huerfanas[m.i], bajas[m.j], dt);
+
+    // 3b. Tercera pasada, por COLOR DE ROPA. Aquí llegan las pistas que el
+    //     solape no pudo casar: la persona dio un salto grande, o estuvo
+    //     tapada y la caja reapareció desplazada. El solape vale 0 y ByteTrack
+    //     se rinde; el color todavía la reconoce.
+    //
+    //     Exigimos cercanía además del parecido: sin ese freno, dos personas
+    //     con la misma chaqueta en extremos opuestos del cuadro se cruzarían
+    //     las pistas.
+    const aunLibres = huerfanas.filter(p => p.sinVer > 0);
+    const detsLibres = r1.detsLibres.map(j => altas[j])
+      .concat(r2.detsLibres.map(j => bajas[j]));
+    if (aunLibres.length && detsLibres.length) {
+      const cands = [];
+      for (let i = 0; i < aunLibres.length; i++) {
+        const p = aunLibres[i];
+        if (!p.ropa) continue;
+        for (let j = 0; j < detsLibres.length; j++) {
+          const d = detsLibres[j];
+          if (!d.ropa) continue;
+          if (!this._cerca(p, d, dt)) continue;
+          const v = parecido(p.ropa, d.ropa);
+          if (v >= this.parecidoMin) cands.push({ i, j, v });
+        }
+      }
+      cands.sort((a, b) => b.v - a.v);
+      const uP = new Set(), uD = new Set();
+      for (const c of cands) {
+        if (uP.has(c.i) || uD.has(c.j)) continue;
+        uP.add(c.i); uD.add(c.j);
+        this._asignar(aunLibres[c.i], detsLibres[c.j], dt);
+      }
+      for (let j = 0; j < detsLibres.length; j++) if (!uD.has(j)) detsLibres[j]._libre = true;
+      for (let j = 0; j < detsLibres.length; j++) if (uD.has(j)) detsLibres[j]._libre = false;
+    } else {
+      for (const d of detsLibres) d._libre = true;
+    }
+
+    // 4. Lo que sigue sin pareja es gente nueva… o alguien que volvió.
+    for (const d of detsLibres) {
+      if (d._libre === false) continue;
+      if (d.score < this.alto) continue;        // solo alta confianza abre pista
+
+      const vuelto = this._recordar(d);
+      if (vuelto) {
+        // Misma persona: recuperamos su id, su lado de la línea y su cuenta.
+        vuelto.caja = { ...d.caja };
+        vuelto.score = d.score;
+        vuelto.sinVer = 0;
+        vuelto.aciertos++;
+        vuelto.confirmada = true;
+        vuelto.ropa = mezclar(vuelto.ropa, d.ropa);
+        this.pistas.push(vuelto);
+        this.resucitadas++;
+        continue;
+      }
+
+      this.pistas.push({
+        id: this._sig++,
+        caja: { ...d.caja },
+        score: d.score,
+        vx: 0, vy: 0,
+        aciertos: 1,
+        sinVer: 0,
+        nacido: 0,
+        estela: [centro(d.caja)],
+        ropa: d.ropa ? Float32Array.from(d.ropa) : null,
+        confirmada: this.minAciertos <= 1,
+      });
+    }
+
+    // 5. Las que llevan mucho sin aparecer salen de la lista activa, pero no
+    //    se olvidan del todo: pasan a la memoria por si vuelven.
+    const siguen = [];
+    for (const p of this.pistas) {
+      if (p.sinVer <= this.segPerdido) { siguen.push(p); continue; }
+      if (p.ropa && p.confirmada) { p.enMemoria = 0; this.memoria.push(p); }
+    }
+    this.pistas = siguen;
+
+    for (const m of this.memoria) m.enMemoria += dt;
+    this.memoria = this.memoria.filter(m => m.enMemoria <= this.segMemoria);
+
+    return this.pistas.filter(p => p.confirmada && p.sinVer < 0.5);
+  }
+
+  /** ¿La detección cae donde esa pista podría haber llegado? */
+  _cerca(p, d, dt) {
+    const a = centro(p.caja), b = centro(d.caja);
+    // Margen generoso: la caja predicha ya lleva la velocidad aplicada, y
+    // tras una oclusión la persona pudo cambiar de paso.
+    const alcance = Math.max(p.caja.w, 60) * 2 + Math.abs(p.vx) * dt;
+    return Math.hypot(b.x - a.x, b.y - a.y) <= alcance;
+  }
+
+  /** Busca en la memoria a alguien con esta misma ropa. */
+  _recordar(d) {
+    if (!d.ropa) return null;
+    let mejor = null, mejorV = this.parecidoMin;
+    for (const m of this.memoria) {
+      const v = parecido(m.ropa, d.ropa);
+      if (v > mejorV) { mejorV = v; mejor = m; }
+    }
+    if (!mejor) return null;
+    this.memoria.splice(this.memoria.indexOf(mejor), 1);
+    return mejor;
+  }
+
+  _asignar(p, d, dt) {
+    const antes = centro(p.caja), ahora = centro(d.caja);
+    if (dt > 0) {
+      // Velocidad suavizada: sin el suavizado, un salto del detector
+      // dispara la predicción y la pista se va por su cuenta.
+      p.vx = p.vx * 0.5 + ((ahora.x - antes.x) / dt) * 0.5;
+      p.vy = p.vy * 0.5 + ((ahora.y - antes.y) / dt) * 0.5;
+    }
+    p.caja = { ...d.caja };
+    p.score = d.score;
+    p.aciertos++;
+    p.sinVer = 0;
+    if (p.aciertos >= this.minAciertos) p.confirmada = true;
+    // Promedio móvil: un frame a contraluz no debe reescribir la referencia.
+    p.ropa = mezclar(p.ropa, d.ropa);
+    p.estela.push(ahora);
+    if (p.estela.length > 40) p.estela.shift();
+  }
+
+  reiniciar() {
+    this.pistas = []; this.memoria = []; this.resucitadas = 0; this._sig = 1;
+  }
+}
+
+/**
+ * Línea de conteo con banda muerta.
+ *
+ * El enfoque ingenuo —contar cada vez que cambia el signo del producto
+ * cruzado— falla con quien se queda parado encima de la línea: la caja
+ * oscila unos píxeles, el centro va y viene, y cada oscilación cuenta como
+ * un paso. Medido con una persona quieta: 6 eventos en 8 segundos, y el
+ * aforo llegando a valores negativos.
+ *
+ * No es un caso raro: en la puerta de un hotel la gente se para a esperar,
+ * a saludar, a mirar el móvil.
+ *
+ * La solución es una banda muerta a ambos lados de la línea:
+ *
+ *        lado -1          │ banda │          lado +1
+ *     ·········(-)········│░░░░░░░│········(+)·········
+ *                         ↑       ↑
+ *                     aquí dentro no se decide nada
+ *
+ * Un lado solo se da por bueno cuando la pista está CLARAMENTE en él, o sea
+ * a más de `margen` de la línea. Cruzar de verdad te deja lejos; temblar
+ * encima te deja dentro de la banda. Así una oscilación no cuenta nunca, y
+ * un cruce real sigue contando una sola vez.
+ */
+export class LineaConteo {
+  /**
+   * Puntos en coordenadas NORMALIZADAS (0-1), para que no dependan de la resolución.
+   * @param {number} margen  suelo de la banda, como fracción del lado menor
+   *   del frame. Solo manda cuando la persona se ve muy pequeña.
+   * @param {number} porCaja  la banda de verdad: fracción del ancho de la
+   *   caja de esa persona. El temblor del centro de una caja escala con su
+   *   tamaño —media caja que se ensancha mueve el centro un cuarto de caja—
+   *   así que una banda fija se queda corta con gente cerca y es excesiva
+   *   con gente lejos. Medido en la cámara real: con banda fija de 11 px y
+   *   cajas de 85 px seguían colándose cruces dobles.
+   */
+  constructor(a = { x: 0.5, y: 0.1 }, b = { x: 0.5, y: 0.9 }, margen = 0.02, porCaja = 0.35) {
+    this.a = a; this.b = b;
+    this.margen = margen;
+    this.porCaja = porCaja;
+    this.entradas = 0;
+    this.salidas = 0;
+    this._lado = new Map();   // id de pista -> último lado CONFIRMADO (fuera de la banda)
+    this.ultimos = [];        // historial reciente, para la interfaz
+  }
+
+  /**
+   * Distancia con signo del punto a la línea, en píxeles.
+   * El producto cruzado vale |AB|·d, así que dividiendo por |AB| sale la
+   * distancia de verdad y no solo el lado. Es lo que permite medir la banda.
+   */
+  _distancia(p, ancho, alto) {
+    const ax = this.a.x * ancho, ay = this.a.y * alto;
+    const bx = this.b.x * ancho, by = this.b.y * alto;
+    const largo = Math.hypot(bx - ax, by - ay) || 1;
+    return ((bx - ax) * (p.y - ay) - (by - ay) * (p.x - ax)) / largo;
+  }
+
+  /** @param {Array} pistas resultado de Tracker.actualizar */
+  revisar(pistas, ancho, alto) {
+    const cruces = [];
+    const vivas = new Set();
+    const suelo = this.margen * Math.min(ancho, alto);
+
+    for (const p of pistas) {
+      vivas.add(p.id);
+      const d = this._distancia(centro(p.caja), ancho, alto);
+      // La banda se mide contra ESTA persona: alguien cerca tiene la caja
+      // grande y tiembla más en píxeles, alguien lejos tiembla menos.
+      const banda = Math.max(suelo, this.porCaja * p.caja.w);
+
+      // Dentro de la banda no se decide nada: ni se cuenta, ni se cambia el
+      // lado confirmado. La pista conserva el lado del que venía.
+      if (Math.abs(d) <= banda) continue;
+
+      const lado = d > 0 ? 1 : -1;
+      const previo = this._lado.get(p.id);
+
+      if (previo !== undefined && previo !== lado) {
+        const sentido = lado > 0 ? 'entrada' : 'salida';
+        if (sentido === 'entrada') this.entradas++; else this.salidas++;
+        const cruce = { id: p.id, sentido, score: p.score };
+        cruces.push(cruce);
+        this.ultimos.unshift(cruce);
+        if (this.ultimos.length > 20) this.ultimos.pop();
+      }
+      // Si `previo` era undefined, la pista apareció ya a un lado: anotamos
+      // dónde está sin contar nada, porque no sabemos de dónde venía.
+      this._lado.set(p.id, lado);
+    }
+
+    // Olvidar pistas que ya no existen, o el mapa crece sin límite.
+    for (const id of [...this._lado.keys()]) if (!vivas.has(id)) this._lado.delete(id);
+    return cruces;
+  }
+
+  reiniciar() { this.entradas = 0; this.salidas = 0; this._lado.clear(); this.ultimos = []; }
+}

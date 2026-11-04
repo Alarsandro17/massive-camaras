@@ -1,0 +1,552 @@
+// MASSIVE CAMARAS · servicio de conteo headless con API para terceros
+//
+//   node servicio.mjs
+//
+// Sin navegador, sin interfaz. Lee RTSP, detecta, sigue, cuenta y publica
+// una API que cualquier aplicación externa puede consumir.
+//
+//   Cámara RTSP ──ffmpeg──► frames crudos ──RT-DETR (WebGPU)──► tracker
+//                                                                  │
+//                                        línea de conteo ◄─────────┘
+//                                                │
+//                          API REST + SSE + webhooks ──► app de terceros
+
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ort from 'onnxruntime-node';
+import { Tracker, LineaConteo } from './tracker.mjs';
+import { describir } from './apariencia.mjs';
+import { Nube } from './nube/nube.mjs';
+import { Transmision } from './nube/transmision.mjs';
+import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
+import { Registro } from './reconocimiento/registro.mjs';
+
+const AQUI = path.dirname(fileURLToPath(import.meta.url));
+const cfg = JSON.parse(fs.readFileSync(path.join(AQUI, 'servicio.config.json'), 'utf8'));
+
+const LADO = 640;
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+// ---------------------------------------------------------------- estado
+const camaras = new Map();     // id -> {cfg, tracker, linea, ultimaDet, fps, estado, arrancada}
+const eventos = [];            // histórico en memoria
+let seq = 0;
+const oyentes = new Set();     // conexiones SSE
+
+// --- reconocimiento facial (opcional, se apaga poniendo activo:false) ---
+const cfgRostros = cfg.rostros || {};
+const rostros = cfgRostros.activo ? new Rostros({
+  dir: path.join(AQUI, 'modelos'),
+  proveedores: cfgRostros.proveedores || ['cpu'],
+  umbralCara: cfgRostros.umbralCara ?? 0.7,
+}) : null;
+const registro = cfgRostros.activo
+  ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
+  : null;
+
+// --- capa nube (opcional: si no hay config, todo sigue funcionando local) ---
+const nube = new Nube(cfg.supabase || {});
+const video = new Transmision({
+  ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
+  destino: cfg.transmision?.destino,
+  verUrl: cfg.transmision?.verUrl,
+  graciaSeg: cfg.transmision?.graciaSeg ?? 30,
+  onEstado: (cam, estado, url) => nube.estadoVideo(cam, estado, url),
+});
+
+function emitir(ev) {
+  ev.seq = ++seq;
+  ev.ts = new Date().toISOString();
+  eventos.push(ev);
+  if (eventos.length > 5000) eventos.shift();
+
+  nube.evento(ev);   // se encola y reintenta si no hay internet
+
+  const linea = `event: ${ev.tipo}\ndata: ${JSON.stringify(ev)}\n\n`;
+  for (const r of oyentes) { try { r.write(linea); } catch {} }
+
+  for (const url of cfg.webhooks || []) {
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sentry-Event': ev.tipo },
+      body: JSON.stringify(ev),
+    }).catch(e => log('webhook falló:', url, e.message));
+  }
+}
+
+// ---------------------------------------------------------------- modelo
+let sesion = null;
+
+async function cargarModelo() {
+  const t0 = Date.now();
+  // WebGPU es ~6x más rápido que CPU aquí (53 ms frente a 290 ms medidos).
+  // Si no está disponible, cae a CPU: más lento pero funciona igual.
+  for (const ep of cfg.proveedores || ['webgpu', 'cpu']) {
+    try {
+      sesion = await ort.InferenceSession.create(path.join(AQUI, cfg.modelo), {
+        executionProviders: [ep], graphOptimizationLevel: 'all',
+      });
+      log(`modelo cargado con ${ep} en ${Date.now() - t0} ms`);
+      return ep;
+    } catch (e) { log(`proveedor ${ep} no disponible: ${String(e.message).slice(0, 70)}`); }
+  }
+  throw new Error('ningún proveedor de ejecución pudo cargar el modelo');
+}
+
+const etiquetas = JSON.parse(fs.readFileSync(path.join(AQUI, 'modelos/config.json'), 'utf8')).id2label;
+const ID_PERSONA = Number(Object.entries(etiquetas).find(([, v]) => v === 'person')[0]);
+
+/** RGB plano (HWC uint8) -> tensor CHW float32 normalizado a [0,1]. */
+const buf = new Float32Array(3 * LADO * LADO);
+function aTensor(rgb) {
+  const plano = LADO * LADO;
+  for (let i = 0; i < plano; i++) {
+    const j = i * 3;
+    buf[i] = rgb[j] / 255;
+    buf[plano + i] = rgb[j + 1] / 255;
+    buf[plano * 2 + i] = rgb[j + 2] / 255;
+  }
+  return new ort.Tensor('float32', buf, [1, 3, LADO, LADO]);
+}
+
+async function detectar(rgb, ancho, alto, umbral) {
+  const t0 = process.hrtime.bigint();
+  const out = await sesion.run({ pixel_values: aTensor(rgb) });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+
+  const lg = out.logits.data, bx = out.pred_boxes.data;
+  const nQ = out.logits.dims[1], nC = out.logits.dims[2];
+  const dets = [];
+  for (let q = 0; q < nQ; q++) {
+    // Solo nos interesa la clase persona: evita recorrer las 80 clases.
+    const s = 1 / (1 + Math.exp(-lg[q * nC + ID_PERSONA]));
+    if (s < umbral) continue;
+    const o = q * 4;
+    const cx = bx[o], cy = bx[o + 1], w = bx[o + 2], h = bx[o + 3];
+    dets.push({
+      score: +s.toFixed(3),
+      caja: { x: (cx - w / 2) * ancho, y: (cy - h / 2) * alto, w: w * ancho, h: h * alto },
+    });
+  }
+  return { dets, ms };
+}
+
+// ------------------------------------------------------- reconocimiento
+/** Cada cuántos frames de conteo miramos caras. */
+const saltoCaras = (c) =>
+  Math.max(1, Math.round((c.fps || 5) / (cfgRostros.fpsCaras || 2)));
+
+/**
+ * ¿Quién es la pista que acaba de cruzar?
+ *
+ * Devuelve null sin ruido en los tres casos normales: no se vio la cara (iba
+ * de espaldas), ya se identificó antes, o no se parece a nadie del registro.
+ * Que no haya coincidencia NO es un error: la mayoría de la gente que pasa
+ * por un lobby no está dada de alta, y así debe ser.
+ */
+async function identificar(est, pistaId) {
+  if (!rostros?.activo || !registro?.tamano) return null;
+  const cara = est.mejorCara?.tomar(pistaId);
+  if (!cara) return null;
+  try {
+    // La huella se saca del letterbox, el mismo espacio donde se detectó la
+    // cara. Sacarla del frame aplastado daría un vector que no se parece ni
+    // a la misma persona (medido: 0.28, con umbral 0.363).
+    const h = await rostros.huella(est.lb, cara);
+    return registro.identificar(h, cfgRostros.umbral ?? UMBRAL_COSENO);
+  } catch (e) { log('reconocimiento falló:', e.message); return null; }
+}
+
+/** Alta desde la cámara: la persona se pone delante y se registra en vivo. */
+async function altaDesdeCamara(est, id, nombre, extra) {
+  if (!rostros?.activo) throw new Error('reconocimiento facial desactivado');
+  if (!est.rgbUltimo) throw new Error('aún no hay imagen de esa cámara');
+
+  const lb = new Uint8Array(LADO * LADO * 3);
+  aLetterbox(est.rgbUltimo, est.cfg.alto || 360, est.cfg.ancho || 640, lb);
+  const caras = await rostros.detectar(lb);
+  if (!caras.length) throw new Error('no se ve ninguna cara: acércate y mira a la cámara');
+
+  // La más grande: la persona que se está dando de alta es la que está cerca.
+  caras.sort((a, b) => b.caja.w * b.caja.h - a.caja.w * a.caja.h);
+  const h = await rostros.huella(lb, caras[0]);
+  return { ...registro.alta(id, nombre, h, extra), confianzaCara: caras[0].score };
+}
+
+// ---------------------------------------------------------------- cámara
+function arrancarCamara(c) {
+  const est = {
+    cfg: c,
+    tracker: new Tracker({ alto: c.umbral ?? 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2 }),
+    linea: new LineaConteo(c.linea?.a, c.linea?.b, c.linea?.margen),
+    estado: 'conectando',
+    fps: 0, ms: 0, personas: 0, pistas: 0,
+    desde: new Date().toISOString(),
+    ultimoFrame: null,
+
+    // --- reconocimiento facial ---
+    mejorCara: rostros ? new MejorCara() : null,
+    // Búfer propio por cámara: aLetterbox escribe aquí y el contenido tiene
+    // que sobrevivir hasta que se saque la huella, así que no puede compartirse.
+    lb: rostros ? new Uint8Array(LADO * LADO * 3) : null,
+    lbInfo: null,
+    carasAhora: 0,
+    reconocidos: 0,
+    nFrame: 0,
+    rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
+  };
+  camaras.set(c.id, est);
+
+  const lanzar = () => {
+    // ffmpeg decodifica y reescala a 640x640 (deformando aspecto, igual que
+    // hace el preprocesador de RT-DETR) y escupe RGB crudo por stdout.
+    // Fuente: RTSP normalmente, o "webcam:<nombre>" para probar y para
+    // enseñar el sistema funcionando sin instalar ninguna cámara.
+    const entrada = c.rtsp.startsWith('webcam:')
+      ? ['-f', 'dshow', '-video_size', '1280x720', '-i', `video=${c.rtsp.slice(7)}`]
+      : ['-rtsp_transport', 'tcp', '-fflags', '+genpts', '-i', c.rtsp];
+
+    const ff = spawn(path.join(AQUI, 'ffmpeg.exe'), [
+      '-hide_banner', '-loglevel', 'warning',
+      ...entrada,
+      '-an',
+      '-vf', `fps=${c.fps || 5},scale=${LADO}:${LADO}`,
+      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+    ]);
+
+    const tam = LADO * LADO * 3;
+    let acc = Buffer.alloc(0);
+    let ocupado = false, ultimo = 0;
+
+    ff.stdout.on('data', async trozo => {
+      acc = acc.length ? Buffer.concat([acc, trozo]) : trozo;
+      while (acc.length >= tam) {
+        const frame = acc.subarray(0, tam);
+        acc = acc.subarray(tam);
+
+        // Si el modelo va más lento que el flujo, descartamos frames en vez
+        // de encolarlos: para vigilancia siempre importa el presente.
+        if (ocupado) continue;
+        ocupado = true;
+        try {
+          const ahora = Date.now();
+          const dt = ultimo ? (ahora - ultimo) / 1000 : 0;
+          ultimo = ahora;
+
+          est.tracker.alto = c.umbral ?? 0.5;
+          const { dets, ms } = await detectar(frame, c.ancho || 640, c.alto || 360, 0.2);
+
+          // Color de ropa de cada detección, para que el rastreador pueda
+          // reconocer a quien vuelve tras una oclusión en vez de contarla
+          // como persona nueva. Las cajas vienen en coordenadas del vídeo
+          // (640x360) y el frame está aplastado a 640x640: hay que escalar.
+          const kx = LADO / (c.ancho || 640), ky = LADO / (c.alto || 360);
+          for (const d of dets) {
+            d.ropa = describir(frame, LADO, LADO, {
+              x: d.caja.x * kx, y: d.caja.y * ky,
+              w: d.caja.w * kx, h: d.caja.h * ky,
+            });
+          }
+
+          const pistas = est.tracker.actualizar(dets, dt);
+          const cruces = est.linea.revisar(pistas, c.ancho || 640, c.alto || 360);
+
+          est.ms = Math.round(ms);
+          est.fps = dt > 0 ? +(1 / dt).toFixed(1) : 0;
+          est.personas = dets.filter(d => d.score >= (c.umbral ?? 0.5)).length;
+          est.pistas = pistas.length;
+          est.estado = 'activa';
+          est.ultimoFrame = new Date().toISOString();
+          est.nFrame++;
+
+          // --- caras: a menos fps que el conteo -------------------------
+          // No hace falta mirar la cara en cada frame. La persona está varios
+          // segundos en escena y solo necesitamos UNA toma buena; a 2 fps
+          // sobra, y así el detector de caras no le quita tiempo al conteo,
+          // que sí tiene que ir a 5 fps para que el rastreador no pierda a
+          // nadie.
+          if (rostros?.activo && est.nFrame % saltoCaras(c) === 0) {
+            est.rgbUltimo = Buffer.from(frame);
+            est.lbInfo = aLetterbox(frame, c.alto || 360, c.ancho || 640, est.lb);
+            const caras = await rostros.detectar(est.lb);
+            est.carasAhora = caras.length;
+            // Las caras salen en coordenadas del letterbox; las pistas viven
+            // en las del vídeo original. Sin esta conversión no se cruzan.
+            est.mejorCara.observar(
+              caras.map(f => ({ ...f, caja: deLetterbox(f.caja, est.lbInfo) })), pistas);
+            est.mejorCara.podar(pistas.map(p => p.id));
+          }
+
+          for (const cr of cruces) {
+            const ev = {
+              tipo: 'cruce', camara: c.id, nombre: c.nombre,
+              sentido: cr.sentido, pista: cr.id, confianza: cr.score,
+              entradas: est.linea.entradas, salidas: est.linea.salidas,
+              aforo: est.linea.entradas - est.linea.salidas,
+            };
+
+            // El cruce es el momento de identificar: una sola vez por persona,
+            // no una vez por frame. Esa diferencia es la que hace que esto
+            // quepa en la CPU que sobra.
+            const quien = await identificar(est, cr.id);
+            if (quien) {
+              ev.persona = quien.id;
+              ev.personaNombre = quien.nombre;
+              ev.similitud = quien.similitud;
+              est.reconocidos++;
+            }
+
+            emitir(ev);
+            log(`${c.id}: ${cr.sentido} (pista #${cr.id})` +
+                (quien ? ` · ${quien.nombre} (${quien.similitud})` : '') +
+                ` · aforo ${est.linea.entradas - est.linea.salidas}`);
+          }
+        } catch (e) { log(c.id, 'error:', e.message); }
+        finally { ocupado = false; }
+      }
+    });
+
+    ff.stderr.on('data', d => {
+      const t = d.toString().trim();
+      if (t) log(c.id, 'ffmpeg:', t.slice(0, 120));
+    });
+
+    ff.on('close', code => {
+      est.estado = 'caida';
+      emitir({ tipo: 'camara_caida', camara: c.id, nombre: c.nombre, codigo: code });
+      log(c.id, `ffmpeg terminó (${code}); reintentando en 5 s`);
+      setTimeout(lanzar, 5000);
+    });
+
+    est.proc = ff;
+  };
+
+  lanzar();
+  log(`cámara ${c.id} (${c.nombre}) arrancada`);
+}
+
+// ---------------------------------------------------------------- API
+const json = (res, obj, cod = 200) => {
+  res.writeHead(cod, { 'Content-Type': 'application/json; charset=utf-8',
+                       'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj, null, 2));
+};
+
+function autorizado(req) {
+  if (!cfg.apiKey) return true;
+  const h = req.headers['x-api-key'] || (req.headers.authorization || '').replace(/^Bearer /, '');
+  return h === cfg.apiKey;
+}
+
+const resumen = (id, e) => ({
+  id, nombre: e.cfg.nombre, estado: e.estado,
+  entradas: e.linea.entradas, salidas: e.linea.salidas,
+  aforo: e.linea.entradas - e.linea.salidas,
+  personasAhora: e.personas, pistasActivas: e.pistas,
+  fps: e.fps, msInferencia: e.ms,
+  ultimoFrame: e.ultimoFrame, desde: e.desde,
+  // Cuántas veces el color de ropa evitó inventar una persona nueva tras
+  // una oclusión. Si sube mucho, la escena tiene obstáculos y conviene
+  // recolocar la cámara; si está en cero con gente cruzando, el umbral de
+  // parecido está demasiado alto.
+  reidentificadas: e.tracker.resucitadas,
+  ...(rostros?.activo ? { carasAhora: e.carasAhora, reconocidos: e.reconocidos } : {}),
+});
+
+http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const ruta = url.pathname;
+
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+
+  if (ruta === '/api/v1/salud') return json(res, { ok: true, camaras: camaras.size, eventos: eventos.length });
+  if (!autorizado(req)) return json(res, { error: 'no autorizado: falta cabecera X-API-Key' }, 401);
+
+  // --- Estado de todas las cámaras ---
+  if (ruta === '/api/v1/camaras')
+    return json(res, { camaras: [...camaras.entries()].map(([id, e]) => resumen(id, e)) });
+
+  // --- Una cámara ---
+  const m = ruta.match(/^\/api\/v1\/camaras\/([^/]+)$/);
+  if (m) {
+    const e = camaras.get(m[1]);
+    return e ? json(res, resumen(m[1], e)) : json(res, { error: 'cámara no encontrada' }, 404);
+  }
+
+  // --- Reiniciar contadores de una cámara ---
+  const mr = ruta.match(/^\/api\/v1\/camaras\/([^/]+)\/reiniciar$/);
+  if (mr && req.method === 'POST') {
+    const e = camaras.get(mr[1]);
+    if (!e) return json(res, { error: 'cámara no encontrada' }, 404);
+    e.linea.reiniciar(); e.tracker.reiniciar();
+    emitir({ tipo: 'contadores_reiniciados', camara: mr[1] });
+    return json(res, { ok: true });
+  }
+
+  // --- Eventos: ?desde=<seq>&camara=&tipo=&limite= ---
+  if (ruta === '/api/v1/eventos') {
+    const desde = Number(url.searchParams.get('desde') || 0);
+    const cam = url.searchParams.get('camara');
+    const tipo = url.searchParams.get('tipo');
+    const lim = Math.min(Number(url.searchParams.get('limite') || 200), 1000);
+    let lista = eventos.filter(e => e.seq > desde);
+    if (cam) lista = lista.filter(e => e.camara === cam);
+    if (tipo) lista = lista.filter(e => e.tipo === tipo);
+    return json(res, { ultimoSeq: seq, eventos: lista.slice(-lim) });
+  }
+
+  // --- Totales agregados ---
+  if (ruta === '/api/v1/conteos') {
+    const t = [...camaras.entries()].map(([id, e]) => ({
+      camara: id, nombre: e.cfg.nombre,
+      entradas: e.linea.entradas, salidas: e.linea.salidas,
+      aforo: e.linea.entradas - e.linea.salidas,
+    }));
+    return json(res, {
+      porCamara: t,
+      total: {
+        entradas: t.reduce((a, b) => a + b.entradas, 0),
+        salidas: t.reduce((a, b) => a + b.salidas, 0),
+        aforo: t.reduce((a, b) => a + b.aforo, 0),
+      },
+    });
+  }
+
+  // --- Personas registradas ---
+  if (ruta === '/api/v1/personas' && req.method === 'GET')
+    return json(res, registro
+      ? { activo: true, personas: registro.lista() }
+      : { activo: false, personas: [], nota: 'reconocimiento facial desactivado en la config' });
+
+  // Alta en vivo: la persona se pone delante de la cámara y se registra.
+  // Es mucho más práctico que subir fotos, y evita que el aparato tenga que
+  // recibir y almacenar imágenes de nadie.
+  if (ruta === '/api/v1/personas' && req.method === 'POST') {
+    let cuerpo = '';
+    req.on('data', d => { cuerpo += d; if (cuerpo.length > 1e5) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const { camara, id, nombre, rol } = JSON.parse(cuerpo || '{}');
+        if (!id || !nombre) return json(res, { error: 'faltan id y nombre' }, 400);
+        const est = camaras.get(camara);
+        if (!est) return json(res, { error: 'cámara no encontrada' }, 404);
+        const p = await altaDesdeCamara(est, id, nombre, rol ? { rol } : {});
+        emitir({ tipo: 'persona_registrada', camara, persona: id, personaNombre: nombre });
+        json(res, { ok: true, persona: p });
+      } catch (e) { json(res, { error: e.message }, 400); }
+    });
+    return;
+  }
+
+  const mp = ruta.match(/^\/api\/v1\/personas\/([^/]+)$/);
+  if (mp && req.method === 'DELETE') {
+    if (!registro) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    const ok = registro.baja(mp[1]);
+    if (ok) emitir({ tipo: 'persona_borrada', persona: mp[1] });
+    return json(res, ok ? { ok: true } : { error: 'persona no encontrada' }, ok ? 200 : 404);
+  }
+
+  // --- Flujo en vivo (SSE) ---
+  if (ruta === '/api/v1/stream') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.write('retry: 3000\n\n');
+    res.write(`event: estado\ndata: ${JSON.stringify({ camaras: [...camaras.entries()].map(([i, e]) => resumen(i, e)) })}\n\n`);
+    oyentes.add(res);
+    const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 20000);
+    req.on('close', () => { clearInterval(ping); oyentes.delete(res); });
+    return;
+  }
+
+  json(res, { error: 'ruta no encontrada', rutas: [
+    'GET  /api/v1/salud', 'GET  /api/v1/camaras', 'GET  /api/v1/camaras/:id',
+    'POST /api/v1/camaras/:id/reiniciar', 'GET  /api/v1/eventos?desde=&camara=&tipo=',
+    'GET  /api/v1/conteos', 'GET  /api/v1/stream (SSE)',
+    'GET  /api/v1/personas', 'POST /api/v1/personas {camara,id,nombre,rol}',
+    'DELETE /api/v1/personas/:id',
+  ] }, 404);
+}).listen(cfg.puerto || 4000, async () => {
+  log(`API escuchando en http://localhost:${cfg.puerto || 4000}/api/v1/`);
+  if (cfg.apiKey) log('autenticación por X-API-Key activada');
+  else log('SIN apiKey: la API está abierta. Pon una antes de exponerla.');
+  await cargarModelo();
+
+  if (rostros) {
+    const t = Date.now();
+    try {
+      await rostros.cargar();
+      log(`reconocimiento facial listo en ${Date.now() - t} ms · ` +
+          `${registro.tamano} persona(s) registrada(s) · umbral ${cfgRostros.umbral ?? UMBRAL_COSENO}`);
+    } catch (e) {
+      // Que falle el reconocimiento no puede tumbar el conteo, que es lo que
+      // el hotel está pagando.
+      log('reconocimiento facial NO disponible:', e.message);
+    }
+  } else log('reconocimiento facial desactivado en la config');
+
+  for (const c of cfg.camaras) arrancarCamara(c);
+
+  // ------------------------------------------------------------- nube
+  if (!nube.activa) {
+    log('nube desactivada (sin supabase en la config): funcionando solo en local');
+    return;
+  }
+  log('nube activa → ' + nube.url);
+
+  for (const c of cfg.camaras) await nube.registrar(c.id, c.nombre, c.ubicacion);
+
+  // Dónde se ve cada cámara. Lo publica el aparato, no lo adivina el panel:
+  // el id en la base ('lobby') y la ruta en el servidor de medios
+  // ('hotel-plaza-lobby') no tienen por qué coincidir, y solo el aparato
+  // conoce las dos. Si no hay servidor de medios configurado, queda en null
+  // y el panel simplemente no ofrece ver en vivo.
+  if (cfg.mediosBase) {
+    for (const c of cfg.camaras) {
+      const ruta = (c.rtsp.match(/\/([^/?]+)(?:\?|$)/) || [])[1];
+      if (!ruta) continue;
+      await nube.estadoVideo(c.id, 'emitiendo', `${cfg.mediosBase.replace(/\/$/, '')}/${ruta}`);
+      log(`${c.id}: video en ${cfg.mediosBase}/${ruta}`);
+    }
+  }
+
+  // Latido: mantiene al dashboard al día del estado de cada cámara.
+  setInterval(() => {
+    for (const [id, e] of camaras) {
+      nube.latido(id, {
+        estado: e.estado, fps: e.fps, ms: e.ms,
+        personas: e.personas, pistas: e.pistas,
+        entradas: e.linea.entradas, salidas: e.linea.salidas,
+      });
+    }
+  }, cfg.supabase.latidoSeg ? cfg.supabase.latidoSeg * 1000 : 5000);
+
+  // Transmisión bajo demanda: el dashboard pide, el aparato emite.
+  if (video.activa) {
+    nube.vigilarVideo((camaraId, quiere) => {
+      const c = cfg.camaras.find(x => x.id === camaraId);
+      if (!c) return;
+      if (quiere) {
+        log(`${camaraId}: solicitud de video recibida`);
+        video.arrancar(camaraId, c.rtsp, c.claveTransmision || cfg.transmision.clave);
+      } else {
+        video.parar(camaraId);
+      }
+    });
+    log('transmisión bajo demanda lista');
+  } else {
+    log('transmisión sin configurar: no hay destino de medios');
+  }
+});
+
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => {
+  log('cerrando…'); video.pararTodo(); process.exit(0);
+});

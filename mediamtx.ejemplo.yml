@@ -1,0 +1,112 @@
+###############################################################################
+# MediaMTX · servidor de transmisión
+#
+# Recibe video de las cámaras y lo republica en formatos que el navegador
+# sí puede reproducir. Una cámara = una "ruta" (path).
+###############################################################################
+
+logLevel: info
+
+# --- API de control -----------------------------------------------------------
+# Tu backend consulta aquí qué cámaras están publicando ahora mismo:
+#   GET http://localhost:9997/v3/paths/list
+api: yes
+apiAddress: :9997
+
+# --- ENTRADAS (por dónde llega el video) --------------------------------------
+
+# RTMP: lo usa el relevo del aparato (ffmpeg) y las cámaras con "RTMP push".
+rtmp: yes
+rtmpAddress: :1935
+# En producción añade cifrado y publica también en 443, que ningún firewall
+# de hotel bloquea:
+#   rtmpEncryption: optional
+#   rtmpsAddress: :443
+#   rtmpServerCert: server.crt
+#   rtmpServerKey: server.key
+
+# RTSP: para leer cámaras directamente (solo si el servidor las alcanza).
+rtsp: yes
+rtspAddress: :8554
+
+# --- SALIDAS (por dónde lo consume tu aplicación) -----------------------------
+
+# WebRTC: latencia por debajo del segundo. Es la vía para monitoreo activo.
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+
+# HLS: 5-15 s de retardo, pero funciona en cualquier navegador con hls.js.
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+hlsAlwaysRemux: no
+
+# --- AUTENTICACIÓN ------------------------------------------------------------
+# Cada cámara solo puede publicar en SU ruta. Si se filtra una clave,
+# no sirve para publicar en otra cámara ni en otro hotel.
+authInternalUsers:
+
+  # Lectura abierta: sirve para la demo local.
+  # EN PRODUCCIÓN sustitúyelo por usuarios con clave, o cualquiera que
+  # adivine la URL puede ver el video.
+  - user: any
+    permissions:
+      - action: read
+      - action: playback
+
+  # OJO: al definir 'authInternalUsers' la API queda cerrada por defecto.
+  # Tu backend necesita este usuario para consultar qué cámaras están en línea.
+  - user: backend
+    pass: CLAVE-DEL-BACKEND
+    permissions:
+      - action: api
+      - action: metrics
+
+  # Una entrada por cámara. La clave va en la URL de publicación.
+  - user: hotel-plaza-lobby
+    pass: CAMBIA-ESTA-CLAVE
+    permissions:
+      - action: publish
+        path: hotel-plaza-lobby
+
+  - user: hotel-plaza-recepcion
+    pass: OTRA-CLAVE-DISTINTA
+    permissions:
+      - action: publish
+        path: hotel-plaza-recepcion
+
+# --- RUTAS · una por cámara ---------------------------------------------------
+paths:
+
+  # CASO 1 · la cámara (o el aparato) EMPUJA hacia aquí.
+  # source: publisher = el servidor espera a que alguien publique.
+  # MediaMTX jala la cámara DIRECTAMENTE, sin ffmpeg de por medio.
+  # Ventajas sobre el relevo con `ffmpeg -c copy`:
+  #  · una sola conexión a la cámara, y MediaMTX la reparte a todos los lectores
+  #  · una pieza menos que mantener y que se puede caer
+  #  · MediaMTX reordena los timestamps; el relevo con -c copy los arrastraba
+  #    rotos (la Tapo emite DTS no monotónicos) y eso hacía que MediaMTX
+  #    cortara a sus propios lectores RTSP con "End of file"
+  hotel-plaza-lobby:
+    source: rtsp://USUARIO:CLAVE@192.168.18.33:554/stream2
+    sourceProtocol: tcp
+    sourceOnDemand: no
+    # Avisa a tu backend cuando entra y cuando sale de línea.
+    # Así la aplicación "detecta" la cámara sin darla de alta a mano.
+    runOnAvailable: >
+      cmd /c echo [MTX] EN LINEA: %MTX_PATH%
+    runOnUnavailable: >
+      cmd /c echo [MTX] FUERA DE LINEA: %MTX_PATH%
+
+  hotel-plaza-recepcion:
+    source: publisher
+
+  # CASO 2 · el servidor JALA de una cámara por RTSP.
+  # Solo funciona si el servidor puede alcanzar esa IP (misma red o VPN).
+  # Cuando tengas la cámara real, descomenta y pon su URL:
+  #
+  # hotel-plaza-pasillo:
+  #   source: rtsp://usuario:clave@192.168.18.50:554/Streaming/Channels/102
+  #   sourceOnDemand: yes          # solo conecta cuando alguien mira
+  #   sourceOnDemandCloseAfter: 20s
