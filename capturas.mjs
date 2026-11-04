@@ -4,11 +4,12 @@
 // línea, más la caja de quien cruzó. Sirve para contestar la pregunta que
 // un hotel hace siempre delante de un número raro: «¿y esto qué fue?».
 //
-// POR QUÉ ESTÁ SEPARADO DEL RESTO: esto es lo único del sistema que guarda
-// imágenes de personas identificables. El conteo no las guarda, el
-// reconocimiento guarda vectores y no fotos. Al aislarlo aquí, apagar esta
-// pieza — `capturas.activo: false` — devuelve el producto a no almacenar
-// ninguna imagen, y eso es una propiedad que conviene poder demostrar.
+// POR QUÉ ESTÁ SEPARADO DEL RESTO: esto y los clips son lo único del
+// sistema que guarda imágenes de personas identificables. El conteo no las
+// guarda, el reconocimiento guarda vectores y no fotos. Al aislarlo aquí,
+// apagar esta pieza — `capturas.activo: false` — devuelve el producto a no
+// almacenar ninguna imagen, y eso es una propiedad que conviene poder
+// demostrar.
 //
 // DÓNDE VIVEN: en el disco del aparato, en el hotel. NO suben a Supabase.
 // A la nube siguen yendo solo id, nombre y similitud, como hasta ahora.
@@ -16,18 +17,18 @@
 // que un hotel ya hace con su CCTV, en vez de convertirlo en una cesión de
 // datos a un tercero.
 //
-// CUÁNTO DURAN: se podan por número y por días. El plazo corto no es una
-// limitación técnica sino el punto: la Ley 29733 pide que el dato no se
-// conserve más de lo necesario para su finalidad, y la finalidad aquí es
-// revisar un conteo dudoso, cosa que se hace en días, no en meses.
+// CUÁNTO DURAN: se podan por número y por días (ver almacen.mjs). El plazo
+// corto no es una limitación técnica sino el punto: la Ley 29733 pide que
+// el dato no se conserve más de lo necesario para su finalidad, y la
+// finalidad aquí es revisar un conteo dudoso, cosa que se hace en días.
 
-import fs from 'node:fs';
-import path from 'node:path';
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { Almacen } from './almacen.mjs';
 
 const LADO = 640;
 
-export class Capturas {
+export class Capturas extends Almacen {
   /**
    * @param {object} op
    * @param {string}  op.dir       carpeta donde se escriben los .jpg
@@ -39,41 +40,16 @@ export class Capturas {
    * @param {number}  op.calidad   2 (mejor) a 31 (peor), escala de ffmpeg
    */
   constructor(op = {}) {
-    this.dir     = op.dir;
+    super(op.dir, op.maximo || 200, op.dias || 7);
     this.ffmpeg  = op.ffmpeg;
     this.ancho   = op.ancho  || 640;
     this.alto    = op.alto   || 360;
-    this.maximo  = op.maximo || 200;
-    this.dias    = op.dias   || 7;
     this.calidad = op.calidad || 6;
-
-    this.indice = [];        // más reciente primero
     this.enCurso = 0;
-    this.descartadas = 0;
-
-    fs.mkdirSync(this.dir, { recursive: true });
-    this._cargarIndice();
-    this.podar();
   }
 
-  get archivoIndice() { return path.join(this.dir, 'indice.json'); }
-
-  _cargarIndice() {
-    try {
-      const x = JSON.parse(fs.readFileSync(this.archivoIndice, 'utf8'));
-      if (Array.isArray(x)) this.indice = x;
-    } catch { /* primera vez, o índice corrupto: se reconstruye solo */ }
-  }
-
-  _guardarIndice() {
-    // Escritura atómica: si el aparato se va de luz a mitad, el índice
-    // anterior sigue entero en vez de quedar truncado.
-    const tmp = this.archivoIndice + '.tmp';
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(this.indice));
-      fs.renameSync(tmp, this.archivoIndice);
-    } catch { /* el disco puede estar lleno; no es motivo para tirar el servicio */ }
-  }
+  // Nombre viejo, conservado porque la API lo publica.
+  get descartadas() { return this.descartados; }
 
   /**
    * Guarda el frame como JPEG.
@@ -91,7 +67,7 @@ export class Capturas {
    * @returns {string|null} nombre del archivo, o null si se descartó
    */
   guardar(rgb, meta) {
-    if (this.enCurso >= 2) { this.descartadas++; return null; }
+    if (this.enCurso >= 2) { this.descartados++; return null; }
 
     const ts = meta.ts || new Date().toISOString();
     const archivo = `${meta.camara}-${ts.replace(/[:.]/g, '-')}-p${meta.pista}.jpg`;
@@ -113,7 +89,7 @@ export class Capturas {
 
     // La caja se guarda normalizada (0-1), no en píxeles: así el panel la
     // dibuja igual sea cual sea el tamaño al que muestre la miniatura.
-    this.indice.unshift({
+    this.anotar({
       archivo, ts,
       camara: meta.camara, nombre: meta.nombre,
       sentido: meta.sentido, pista: meta.pista,
@@ -122,58 +98,6 @@ export class Capturas {
       aforo: meta.aforo ?? null,
       cajas: meta.cajas || [],
     });
-
-    this.podar();
-    this._guardarIndice();
     return archivo;
-  }
-
-  /** Borra lo que sobra por número y lo que caducó por fecha. */
-  podar() {
-    const limite = Date.now() - this.dias * 86400_000;
-    const sobran = [];
-
-    // Por antigüedad.
-    this.indice = this.indice.filter(e => {
-      if (Date.parse(e.ts) >= limite) return true;
-      sobran.push(e.archivo); return false;
-    });
-    // Por número.
-    if (this.indice.length > this.maximo) {
-      for (const e of this.indice.slice(this.maximo)) sobran.push(e.archivo);
-      this.indice = this.indice.slice(0, this.maximo);
-    }
-
-    for (const a of sobran) {
-      try { fs.unlinkSync(path.join(this.dir, a)); } catch { /* ya no estaba */ }
-    }
-    return sobran.length;
-  }
-
-  /** Las n más recientes, opcionalmente de una sola cámara. */
-  listar(n = 24, camara = null) {
-    const x = camara ? this.indice.filter(e => e.camara === camara) : this.indice;
-    return x.slice(0, n);
-  }
-
-  /** Ruta en disco de una captura, o null si el nombre no es uno de los nuestros. */
-  ruta(archivo) {
-    // Comprobamos contra el índice en vez de validar el nombre con una
-    // expresión: así un nombre como "..\\..\\algo" no tiene por dónde
-    // colarse, porque sencillamente no está en la lista.
-    return this.indice.some(e => e.archivo === archivo)
-      ? path.join(this.dir, archivo)
-      : null;
-  }
-
-  /** Borra todo. Para la opción «olvidar» del panel. */
-  vaciar() {
-    const n = this.indice.length;
-    for (const e of this.indice) {
-      try { fs.unlinkSync(path.join(this.dir, e.archivo)); } catch {}
-    }
-    this.indice = [];
-    this._guardarIndice();
-    return n;
   }
 }

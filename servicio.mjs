@@ -24,6 +24,7 @@ import { Transmision } from './nube/transmision.mjs';
 import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { Capturas } from './capturas.mjs';
+import { Clips } from './clips.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(AQUI, 'servicio.config.json'), 'utf8'));
@@ -60,6 +61,27 @@ const capturas = cfgCap.activo ? new Capturas({
   dias: cfgCap.dias ?? 7,
   calidad: cfgCap.calidad ?? 6,
 }) : null;
+
+// --- clips de movimiento (opcional, misma regla que las capturas) ---
+const cfgClips = cfg.clips || {};
+const clips = cfgClips.activo ? new Clips({
+  dir: path.join(AQUI, cfgClips.carpeta || 'clips'),
+  ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
+  ancho: cfg.camaras?.[0]?.ancho || 640,
+  alto: cfg.camaras?.[0]?.alto || 360,
+  fps: cfg.camaras?.[0]?.fps || 5,
+  colaSeg: cfgClips.colaSeg ?? 2,
+  rematSeg: cfgClips.rematSeg ?? 3,
+  maxSeg: cfgClips.maxSeg ?? 20,
+  maximo: cfgClips.maximo ?? 60,
+  dias: cfgClips.dias ?? 7,
+  crf: cfgClips.crf ?? 26,
+}) : null;
+
+// Si el proceso se para, cerramos los mp4 abiertos o quedan sin índice y
+// ningún reproductor los abre.
+if (clips) for (const s of ['SIGINT', 'SIGTERM'])
+  process.on(s, () => { clips.cerrarTodo(); setTimeout(() => process.exit(0), 800); });
 
 // --- capa nube (opcional: si no hay config, todo sigue funcionando local) ---
 const nube = new Nube(cfg.supabase || {});
@@ -103,7 +125,7 @@ function emitir(ev) {
  * Solo se calculan si hay alguien suscrito, así que el coste es cero cuando
  * nadie tiene el visor abierto, que es casi siempre.
  */
-function emitirPistas(camaraId, ancho, alto, pistas, identidades) {
+function emitirPistas(camaraId, ancho, alto, pistas, identidades, umbral) {
   if (!mirones.size) return;
 
   const cajas = pistas.map(p => ({
@@ -113,6 +135,13 @@ function emitirPistas(camaraId, ancho, alto, pistas, identidades) {
     x: p.caja.x / ancho, y: p.caja.y / alto,
     w: p.caja.w / ancho, h: p.caja.h / alto,
     score: +p.score.toFixed(2),
+    // El rastreador conserva pistas flojas a propósito —es lo que evita
+    // perder a alguien que pasa un momento por detrás de una columna— pero
+    // esas NO son personas contadas. Mandamos las dos clases y marcamos
+    // cuáles son firmes: verlas flojas ayuda a entender qué está mirando el
+    // modelo, contarlas sería mentir. Sin esta marca el panel decía «4
+    // personas» con la sala vacía.
+    firme: p.score >= umbral,
     nombre: identidades?.get(p.id) || null,
   }));
 
@@ -225,7 +254,8 @@ function arrancarCamara(c) {
   const est = {
     cfg: c,
     tracker: new Tracker({ alto: c.umbral ?? 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2 }),
-    linea: new LineaConteo(c.linea?.a, c.linea?.b, c.linea?.margen),
+    linea: new LineaConteo(c.linea?.a, c.linea?.b, c.linea?.margen,
+                           c.linea?.porCaja, c.linea?.confirmar, c.umbral ?? 0.5),
     estado: 'conectando',
     fps: 0, ms: 0, personas: 0, pistas: 0,
     desde: new Date().toISOString(),
@@ -300,18 +330,34 @@ function arrancarCamara(c) {
           }
 
           const pistas = est.tracker.actualizar(dets, dt);
+          // Las pistas que el sistema da por personas. El rastreador
+          // conserva otras más flojas para no perder a quien pasa tras un
+          // obstáculo, pero esas no son gente: ni se cuentan, ni disparan
+          // una grabación.
+          const firmes = pistas.filter(p => p.score >= (c.umbral ?? 0.5));
           const cruces = est.linea.revisar(pistas, c.ancho || 640, c.alto || 360);
 
           est.ms = Math.round(ms);
           est.fps = dt > 0 ? +(1 / dt).toFixed(1) : 0;
-          est.personas = dets.filter(d => d.score >= (c.umbral ?? 0.5)).length;
+          // Personas = pistas firmes, no detecciones sueltas: una deteccion
+          // parpadeante no es una persona mas.
+          est.personas = firmes.length;
           est.pistas = pistas.length;
           est.estado = 'activa';
           est.ultimoFrame = new Date().toISOString();
           est.nFrame++;
 
+          // El clip decide solo si abre, sigue o cierra. Se le pasa cada
+          // frame, pero solo codifica mientras hay gente delante.
+          //
+          // Solo las pistas FIRMES cuentan como gente. Con las flojas, el
+          // aparato grababa sin parar la sala vacía: tres clips seguidos de
+          // veinte segundos, cerrados por tope, sin nadie delante.
+          clips?.frame(c.id, frame, firmes, { nombre: c.nombre });
+
           // Cajas al visor, y limpieza de los nombres de pistas que ya no están.
-          emitirPistas(c.id, c.ancho || 640, c.alto || 360, pistas, est.identidades);
+          emitirPistas(c.id, c.ancho || 640, c.alto || 360, pistas,
+                       est.identidades, c.umbral ?? 0.5);
           if (est.identidades.size) {
             const vivas = new Set(pistas.map(p => p.id));
             for (const k of est.identidades.keys())
@@ -410,6 +456,51 @@ const json = (res, obj, cod = 200) => {
                        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj, null, 2));
 };
+
+/**
+ * Sirve un mp4 con soporte de Range.
+ *
+ * Hace falta de verdad: sin responder 206 a las peticiones parciales, el
+ * <video> de Chrome no deja mover la barra de reproducción, y en algunos
+ * casos ni arranca — pide los últimos bytes para leer el índice y, si
+ * recibe el archivo entero con un 200, se rinde.
+ */
+function servirVideo(req, res, p) {
+  let tam;
+  try { tam = fs.statSync(p).size; }
+  catch { return json(res, { error: 'clip no encontrado' }, 404); }
+
+  const cab = {
+    'Content-Type': 'video/mp4',
+    'Accept-Ranges': 'bytes',
+    'Access-Control-Allow-Origin': '*',
+    // Un clip nunca cambia, pero caduca al podarse: se cachea un rato.
+    'Cache-Control': 'private, max-age=600',
+  };
+
+  const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (!r) {
+    res.writeHead(200, { ...cab, 'Content-Length': tam });
+    return fs.createReadStream(p).pipe(res);
+  }
+
+  // "bytes=-500" significa los últimos 500, no "desde el principio hasta 500".
+  let ini, fin;
+  if (r[1] === '') { fin = tam - 1; ini = Math.max(0, tam - Number(r[2])); }
+  else { ini = Number(r[1]); fin = r[2] === '' ? tam - 1 : Math.min(Number(r[2]), tam - 1); }
+
+  if (ini > fin || ini >= tam) {
+    res.writeHead(416, { ...cab, 'Content-Range': `bytes */${tam}` });
+    return res.end();
+  }
+
+  res.writeHead(206, {
+    ...cab,
+    'Content-Range': `bytes ${ini}-${fin}/${tam}`,
+    'Content-Length': fin - ini + 1,
+  });
+  fs.createReadStream(p, { start: ini, end: fin }).pipe(res);
+}
 
 function autorizado(req) {
   if (!cfg.apiKey) return true;
@@ -565,6 +656,33 @@ http.createServer((req, res) => {
     } catch { return json(res, { error: 'captura no encontrada' }, 404); }
   }
 
+  // --- clips de movimiento ----------------------------------------------
+  if (ruta === '/api/v1/clips' && req.method === 'GET') {
+    if (!clips) return json(res, { activo: false, clips: [] });
+    return json(res, {
+      activo: true,
+      retencion: { maximo: clips.maximo, dias: clips.dias },
+      clips: clips.listar(
+        Number(url.searchParams.get('n')) || 12,
+        url.searchParams.get('camara')),
+    });
+  }
+
+  if (ruta === '/api/v1/clips' && req.method === 'DELETE') {
+    if (!clips) return json(res, { error: 'clips desactivados' }, 404);
+    clips.cerrarTodo();
+    const n = clips.vaciar();
+    emitir({ tipo: 'clips_borrados', cuantos: n });
+    return json(res, { borrados: n });
+  }
+
+  const mv = ruta.match(/^\/api\/v1\/clips\/(.+)$/);
+  if (mv && req.method === 'GET') {
+    const p = clips?.ruta(decodeURIComponent(mv[1]));
+    if (!p) return json(res, { error: 'clip no encontrado' }, 404);
+    return servirVideo(req, res, p);
+  }
+
   // --- cajas en vivo, para dibujar sobre el vídeo ------------------------
   if (ruta === '/api/v1/pistas') {
     res.writeHead(200, {
@@ -602,6 +720,8 @@ http.createServer((req, res) => {
     'GET  /api/v1/pistas (SSE, cajas en vivo)',
     'GET  /api/v1/capturas?n=&camara=', 'GET  /api/v1/capturas/:archivo',
     'DELETE /api/v1/capturas',
+    'GET  /api/v1/clips?n=&camara=', 'GET  /api/v1/clips/:archivo',
+    'DELETE /api/v1/clips',
     'GET  /api/v1/personas', 'POST /api/v1/personas {camara,id,nombre,rol}',
     'DELETE /api/v1/personas/:id',
   ] }, 404);

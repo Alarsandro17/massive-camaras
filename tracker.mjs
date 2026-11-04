@@ -27,6 +27,31 @@ function iou(a, b) {
 
 const centro = c => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
 
+/**
+ * Punto por el que se cuenta un cruce: los pies, no el centro de la caja.
+ *
+ * POR QUÉ. El detector no siempre dibuja a la persona entera. A veces, el
+ * mismo frame siguiente, devuelve una tira estrecha —medio cuerpo, un brazo
+ * contra el fondo— para la misma persona. Medido en la cámara real: la caja
+ * de una pista pasó de ocupar el 48 % del ancho al 16 %.
+ *
+ * El centro de la caja se mueve con ese error: si la caja se estrecha por un
+ * lado, el centro salta hacia el otro. Ese salto cruzaba la línea y producía
+ * cuatro cruces falsos en un segundo, la misma persona yendo y volviendo.
+ *
+ * OJO, Y ESTO IMPORTA: los pies NO arreglan ese caso. Para una línea
+ * vertical lo que decide el lado es la x, y la x de los pies es la misma
+ * que la del centro — ambas son `x + w/2`. Medido: el salto es idéntico,
+ * 106 px en los dos. Lo que arregla el temblor de ancho es la confirmación
+ * temporal de más abajo, no este punto.
+ *
+ * Entonces, ¿para qué los pies? Porque son el punto físicamente correcto
+ * cuando la línea es horizontal o diagonal, que es el caso de un pasillo:
+ * lo que cruza un umbral son los pies, no el pecho. Contando por el centro
+ * la persona se cuenta media profundidad de cuerpo antes de haber pasado.
+ */
+const pies = c => ({ x: c.x + c.w / 2, y: c.y + c.h });
+
 /** Emparejamiento voraz por IoU: suficiente y mucho más simple que Hungarian. */
 function emparejar(pistas, dets, iouMin) {
   const pares = [];
@@ -273,14 +298,53 @@ export class LineaConteo {
    *   con gente lejos. Medido en la cámara real: con banda fija de 11 px y
    *   cajas de 85 px seguían colándose cruces dobles.
    */
-  constructor(a = { x: 0.5, y: 0.1 }, b = { x: 0.5, y: 0.9 }, margen = 0.02, porCaja = 0.35) {
+  /**
+   * @param {number} confirmar  cuántos frames seguidos tiene que verse la
+   *   pista al otro lado antes de dar el cruce por bueno.
+   *
+   *   Esto es lo que mata el cruce falso por temblor de caja. El detector
+   *   devuelve de vez en cuando una caja estrecha para la misma persona, y
+   *   eso mueve el centro de golpe al otro lado: medido, 106 px. La banda
+   *   muerta no lo para porque el salto es mayor que la banda.
+   *
+   *   Pero ese error dura uno o dos frames; una persona que cruza de verdad
+   *   se queda al otro lado. Exigir permanencia distingue las dos cosas, que
+   *   es algo que una sola foto no puede hacer.
+   *
+   *   El precio es retraso: a 5 fps, 2 frames son 0,4 s. Para un aforo de
+   *   hotel es irrelevante; si alguna vez hace falta contar en el acto,
+   *   bájalo a 1 y vuelve a tener el temblor.
+   */
+  /**
+   * @param {number} minScore  confianza mínima para que una pista PUEDA
+   *   contar un cruce.
+   *
+   *   El rastreador conserva a propósito pistas flojas: es lo que evita
+   *   perder a quien pasa un momento por detrás de una columna. Pero esas
+   *   pistas son candidatas, no personas, y sus cajas bailan mucho más.
+   *
+   *   Medido en la cámara real: once cruces en cincuenta segundos, con la
+   *   sala vacía, todos de pistas con confianza entre 0,20 y 0,38. El
+   *   resumen decía a la vez «0 personas ahora» y «5 pistas activas» — el
+   *   conteo estaba contando lo que él mismo no consideraba gente.
+   *
+   *   Las pistas flojas siguen entrando, para no perder su memoria de lado
+   *   si recuperan confianza; lo único que no pueden es cerrar un cruce.
+   */
+  constructor(a = { x: 0.5, y: 0.1 }, b = { x: 0.5, y: 0.9 },
+              margen = 0.02, porCaja = 0.35, confirmar = 2, minScore = 0.5) {
     this.a = a; this.b = b;
     this.margen = margen;
     this.porCaja = porCaja;
+    this.confirmar = Math.max(1, confirmar);
+    this.minScore = minScore;
+    this.ignorados = 0;        // cruces no contados por pista floja
     this.entradas = 0;
     this.salidas = 0;
     this._lado = new Map();   // id de pista -> último lado CONFIRMADO (fuera de la banda)
+    this._pend = new Map();   // id -> {lado, n} cambio de lado aún sin confirmar
     this.ultimos = [];        // historial reciente, para la interfaz
+    this.rechazados = 0;      // cruces descartados por no confirmarse
   }
 
   /**
@@ -302,10 +366,18 @@ export class LineaConteo {
     const suelo = this.margen * Math.min(ancho, alto);
 
     for (const p of pistas) {
+      // Se anota como viva aunque sea floja: asi conserva su memoria de lado
+      // por si recupera confianza, en vez de reaparecer como pista nueva.
       vivas.add(p.id);
-      const d = this._distancia(centro(p.caja), ancho, alto);
+      if (p.score < this.minScore) { this.ignorados++; continue; }
+      const d = this._distancia(pies(p.caja), ancho, alto);
       // La banda se mide contra ESTA persona: alguien cerca tiene la caja
       // grande y tiembla más en píxeles, alguien lejos tiembla menos.
+      //
+      // Con los pies el temblor es mucho menor que con el centro, así que
+      // la banda puede ser más estrecha. Eso importa: una banda ancha no
+      // solo filtra ruido, también se traga cruces de verdad cuando la
+      // gente pasa muy cerca de la línea.
       const banda = Math.max(suelo, this.porCaja * p.caja.w);
 
       // Dentro de la banda no se decide nada: ni se cuenta, ni se cambia el
@@ -315,23 +387,50 @@ export class LineaConteo {
       const lado = d > 0 ? 1 : -1;
       const previo = this._lado.get(p.id);
 
-      if (previo !== undefined && previo !== lado) {
-        const sentido = lado > 0 ? 'entrada' : 'salida';
-        if (sentido === 'entrada') this.entradas++; else this.salidas++;
-        const cruce = { id: p.id, sentido, score: p.score };
-        cruces.push(cruce);
-        this.ultimos.unshift(cruce);
-        if (this.ultimos.length > 20) this.ultimos.pop();
+      // Pista nueva, o que vuelve al lado donde ya estaba: nada que decidir.
+      // Si `previo` era undefined apareció ya a un lado, y no sabemos de
+      // dónde venía, así que se anota sin contar.
+      if (previo === undefined || previo === lado) {
+        this._lado.set(p.id, lado);
+        this._pend.delete(p.id);
+        continue;
       }
-      // Si `previo` era undefined, la pista apareció ya a un lado: anotamos
-      // dónde está sin contar nada, porque no sabemos de dónde venía.
+
+      // Cambió de lado. No se cuenta todavía: se abre un candidato y hay que
+      // verlo repetido. Un salto de caja dura un frame; una persona que
+      // cruzó, no.
+      const pend = this._pend.get(p.id);
+      const n = (pend && pend.lado === lado) ? pend.n + 1 : 1;
+
+      if (n < this.confirmar) {
+        this._pend.set(p.id, { lado, n });
+        continue;
+      }
+
+      const sentido = lado > 0 ? 'entrada' : 'salida';
+      if (sentido === 'entrada') this.entradas++; else this.salidas++;
+      const cruce = { id: p.id, sentido, score: p.score };
+      cruces.push(cruce);
+      this.ultimos.unshift(cruce);
+      if (this.ultimos.length > 20) this.ultimos.pop();
+
       this._lado.set(p.id, lado);
+      this._pend.delete(p.id);
     }
 
-    // Olvidar pistas que ya no existen, o el mapa crece sin límite.
+    // Olvidar pistas que ya no existen, o los mapas crecen sin límite. Un
+    // candidato que muere sin confirmarse era, justamente, un cruce falso.
     for (const id of [...this._lado.keys()]) if (!vivas.has(id)) this._lado.delete(id);
+    for (const id of [...this._pend.keys()])
+      if (!vivas.has(id)) { this._pend.delete(id); this.rechazados++; }
+
     return cruces;
   }
 
-  reiniciar() { this.entradas = 0; this.salidas = 0; this._lado.clear(); this.ultimos = []; }
+  reiniciar() {
+    this.entradas = 0; this.salidas = 0;
+    this._lado.clear(); this._pend.clear();
+    this.ignorados = 0;
+    this.ultimos = []; this.rechazados = 0;
+  }
 }
