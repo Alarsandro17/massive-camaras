@@ -265,9 +265,23 @@
     padding: 8px 10px; font-size: 13px;
   }
   .teja-pie .cuenta-cam { color: var(--tinta-2); font-variant-numeric: tabular-nums; }
-  .teja .estado-cam {
-    padding: 0 10px 8px; font-size: 12px; color: var(--tinta-3);
+  .teja .lienzo-wrap { cursor: pointer; }
+  .teja-barra {
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 10px 9px; font-size: 12px; color: var(--tinta-3);
   }
+  .teja-barra button { padding: 3px 8px; font-size: 12px; }
+
+  /* La teja de añadir: mismo hueco que una cámara, para que la rejilla no
+     se descoloque y se vea que es "una más" que todavía no existe. */
+  .teja-anadir {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; min-height: 180px; width: 100%;
+    border: 1px dashed var(--borde); background: transparent;
+    color: var(--tinta-3); font: inherit; font-size: 13px;
+  }
+  .teja-anadir:hover { border-color: var(--serie-1); color: var(--serie-1); }
+  .teja-anadir .mas { font-size: 30px; line-height: 1; font-weight: 300; }
 
   /* ---------------------------------------------------------- momentos */
   .tiras { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
@@ -729,6 +743,7 @@ function pintarCamaras() {
 let editandoId = null;
 
 function abrirFicha(id = null) {
+  if (DEMO) return alert('Estás en modo demostración. Sal de él para gestionar cámaras de verdad.');
   editandoId = id;
   const cfg = configCamaras.find(c => c.id === id);
 
@@ -803,6 +818,12 @@ async function guardarCamara() {
 }
 
 async function quitarCamara(id) {
+  // En demostración las cámaras de la lista son inventadas, pero sus
+  // identificadores coinciden con los reales: pulsar "Quitar" aquí borraría
+  // una cámara de verdad del aparato. No es un caso hipotético, es el que
+  // pasaría la primera vez que alguien enseñe el producto.
+  if (DEMO) return alert('Estás en modo demostración. Sal de él para gestionar cámaras de verdad.');
+
   const c = camaras.find(x => x.id === id);
   // Confirmación explícita y que diga qué se pierde y qué no: quitar una
   // cámara no borra su histórico, y eso tranquiliza al que duda.
@@ -1132,8 +1153,11 @@ function pintarMural() {
   const n = $('#mural');
   if (!n) return;
 
-  const vivas = camaras.filter(c => c.estado === 'activa');
-  const firma = vivas.map(c => c.id).join(',');
+  // Se muestran TODAS, no solo las que están en línea. Una cámara caída es
+  // justo la que hay que ver para saber que está caída, y la que uno quiere
+  // poder quitar o corregir sin buscarla en otra lista.
+  const vivas = camaras;
+  const firma = vivas.map(c => c.id + ':' + c.estado).join(',');
   // Solo rehacemos el mural si cambia QUÉ cámaras hay. Rehacerlo en cada
   // latido cortaría el vídeo cinco veces por segundo.
   if (firma === n.dataset.firma) return;
@@ -1141,33 +1165,56 @@ function pintarMural() {
 
   soltarTodas();
 
-  if (!vivas.length) {
-    n.innerHTML = '<div class="vacio">Ninguna cámara en línea.</div>';
-    return;
-  }
+  // La teja de añadir va siempre, incluso sin ninguna cámara: es la única
+  // forma de salir de un panel vacío sin saber dónde buscar.
+  const anadir = `
+    <button class="teja teja-anadir" id="tejaAnadir">
+      <div class="mas">+</div>
+      <div>Añadir cámara</div>
+    </button>`;
 
-  n.innerHTML = vivas.map(c => `
+  n.innerHTML = vivas.map(c => {
+    const viva = c.estado === 'activa';
+    return `
     <div class="teja" data-cam="${esc(c.id)}">
       <div class="lienzo-wrap">
         <video autoplay muted playsinline></video>
         <canvas></canvas>
       </div>
       <div class="teja-pie">
-        <span class="punto si"></span>
+        <span class="punto ${viva ? 'si' : 'no'}"></span>
         <strong>${esc(c.nombre)}</strong>
         <span class="crece"></span>
         <span class="cuenta-cam">—</span>
       </div>
-      <div class="estado-cam">conectando…</div>
-    </div>`).join('');
+      <div class="teja-barra">
+        <span class="estado-cam">${viva ? 'conectando…' : 'fuera de línea'}</span>
+        <span class="crece"></span>
+        <button data-editar title="Editar esta cámara">Editar</button>
+        <button data-borrar title="Quitar esta cámara">Quitar</button>
+      </div>
+    </div>`;
+  }).join('') + anadir;
 
-  for (const t of n.querySelectorAll('.teja')) {
-    registrar(t.dataset.cam, t.querySelector('video'), t.querySelector('canvas'));
-    t.addEventListener('click', () => {
-      const c = camaras.find(x => x.id === t.dataset.cam);
+  for (const t of n.querySelectorAll('.teja[data-cam]')) {
+    const id = t.dataset.cam;
+    registrar(id, t.querySelector('video'), t.querySelector('canvas'));
+
+    // stopPropagation en los botones: sin él, pulsar "Quitar" abriría
+    // además el visor de la cámara que se está quitando.
+    t.querySelector('[data-editar]').addEventListener('click', e => {
+      e.stopPropagation(); abrirFicha(id);
+    });
+    t.querySelector('[data-borrar]').addEventListener('click', e => {
+      e.stopPropagation(); quitarCamara(id);
+    });
+    t.querySelector('.lienzo-wrap').addEventListener('click', () => {
+      const c = camaras.find(x => x.id === id);
       if (c) abrirVisor(c);
     });
   }
+
+  $('#tejaAnadir')?.addEventListener('click', () => abrirFicha(null));
 }
 
 /* ------------------------------------------------------ el visor grande */

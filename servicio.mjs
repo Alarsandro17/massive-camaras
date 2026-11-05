@@ -691,7 +691,18 @@ http.createServer(async (req, res) => {
   if (mcfg && req.method === 'DELETE') {
     const id = mcfg[1];
     const i = (cfg.camaras || []).findIndex(c => c.id === id);
-    if (i < 0) return json(res, { error: 'cámara no encontrada' }, 404);
+
+    // Una cámara puede existir en la nube y no aquí: quedó de una
+    // instalación anterior, de una prueba, o de un aparato que se cambió.
+    // El panel la enseña porque lee de la nube, así que tiene que poder
+    // quitarla. Antes esto devolvía 404 y la fila se quedaba para siempre
+    // sin manera de borrarla desde ningún sitio.
+    if (i < 0) {
+      await nube.borrarCamara?.(id);
+      emitir({ tipo: 'camara_borrada', camara: id, nombre: id, huerfana: true });
+      log(`cámara ${id} borrada solo de la nube (no estaba en este aparato)`);
+      return json(res, { ok: true, huerfana: true });
+    }
 
     pararCamara(id);
     try { await medios.quitar(id); } catch (e) { log('MediaMTX:', e.message); }
