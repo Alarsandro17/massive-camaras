@@ -188,4 +188,17 @@ export class Clips extends Almacen {
   cerrarTodo() {
     for (const [id, e] of this.porCamara) if (e.ff) this._cerrar(id, e, 'apagado');
   }
+
+  /**
+   * Lo mismo, para una sola cámara. Se usa al darla de baja: si no, su
+   * clip en curso se queda a medias y sin índice, y ningún reproductor lo
+   * abre. También suelta su anillo, que son varios MB de frames en RAM.
+   */
+  cerrarTodoDe(camaraId) {
+    const e = this.porCamara.get(camaraId);
+    if (!e) return;
+    if (e.ff) this._cerrar(camaraId, e, 'apagado');
+    e.anillo = [];
+    this.porCamara.delete(camaraId);
+  }
 }

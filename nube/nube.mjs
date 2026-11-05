@@ -169,4 +169,21 @@ export class Nube {
       });
     } catch (e) { this.ultimoError = e.message; }
   }
+
+  /**
+   * Quita la cámara de la nube cuando se da de baja en el aparato.
+   *
+   * Sus EVENTOS no se tocan: son el histórico de aforo del hotel y no dejan
+   * de ser ciertos porque la cámara se haya quitado. Por eso la tabla de
+   * eventos no tiene clave foránea a camaras — si la tuviera, dar de baja
+   * una cámara borraría meses de conteos.
+   */
+  async borrarCamara(camaraId) {
+    if (!this.activa) return;
+    try {
+      await this._peticion(
+        `camaras?id=eq.${encodeURIComponent(camaraId)}&hotel_id=eq.${this.hotelId}`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    } catch (e) { this.ultimoError = e.message; }
+  }
 }

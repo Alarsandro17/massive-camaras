@@ -25,6 +25,7 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Registro } from './reconocimiento/registro.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
+import { Medios, validar, guardarConfig, respaldar, publica, sinClave } from './gestion.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(AQUI, 'servicio.config.json'), 'utf8'));
@@ -49,6 +50,33 @@ const rostros = cfgRostros.activo ? new Rostros({
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
   : null;
+
+// --- gestión de cámaras en caliente ---
+const RUTA_CFG = path.join(AQUI, 'servicio.config.json');
+const medios = new Medios({
+  api: cfg.medios?.api || 'http://localhost:9997',
+  usuario: cfg.medios?.usuario || 'backend',
+  clave: cfg.medios?.clave || '',
+});
+
+/**
+ * Detiene el bucle de una cámara y suelta todo lo suyo.
+ *
+ * Importa matar el ffmpeg explícitamente: si no, queda vivo chupando la
+ * cámara y el siguiente que intente abrirla se encuentra la puerta cerrada.
+ * Y hay que quitar el reintento antes, o al morir el proceso el `on close`
+ * la vuelve a levantar.
+ */
+function pararCamara(id) {
+  const e = camaras.get(id);
+  if (!e) return false;
+  e.parando = true;
+  try { e.proc?.kill(); } catch {}
+  clips?.cerrarTodoDe?.(id);
+  camaras.delete(id);
+  log(`cámara ${id} detenida`);
+  return true;
+}
 
 // --- momentos de detección (opcional; apagado deja de guardar imágenes) ---
 const cfgCap = cfg.capturas || {};
@@ -443,10 +471,15 @@ function arrancarCamara(c) {
     });
 
     ff.on('close', code => {
+      // Si la cámara se ha dado de baja, esto NO es una caída: es que la
+      // hemos matado nosotros. Sin esta comprobación el bucle de reintento
+      // la resucita cada cinco segundos para siempre.
+      if (est.parando) { log(c.id, 'ffmpeg cerrado por baja de la cámara'); return; }
+
       est.estado = 'caida';
       emitir({ tipo: 'camara_caida', camara: c.id, nombre: c.nombre, codigo: code });
       log(c.id, `ffmpeg terminó (${code}); reintentando en 5 s`);
-      setTimeout(lanzar, 5000);
+      setTimeout(() => { if (!est.parando) lanzar(); }, 5000);
     });
 
     est.proc = ff;
@@ -508,6 +541,30 @@ function servirVideo(req, res, p) {
   fs.createReadStream(p, { start: ini, end: fin }).pipe(res);
 }
 
+/**
+ * Lee el cuerpo de una petición como texto.
+ *
+ * Con tope: sin él, cualquiera puede mandar un flujo sin fin y el aparato
+ * se queda sin memoria. 100 KB sobran para la configuración de una cámara.
+ */
+function leerCuerpo(req, tope = 1e5) {
+  return new Promise((ok, mal) => {
+    // Acumulamos BYTES y decodificamos al final, no trozo a trozo. Una "ó"
+    // ocupa dos bytes y puede quedar partida entre dos trozos de red;
+    // decodificando cada trozo por separado sale un rombo negro. Pasó con
+    // "Recepción" al dar de alta una cámara.
+    const trozos = [];
+    let largo = 0;
+    req.on('data', d => {
+      largo += d.length;
+      if (largo > tope) { req.destroy(); return mal(new Error('cuerpo demasiado grande')); }
+      trozos.push(d);
+    });
+    req.on('end', () => ok(Buffer.concat(trozos).toString('utf8') || '{}'));
+    req.on('error', mal);
+  });
+}
+
 function autorizado(req) {
   if (!cfg.apiKey) return true;
   const h = req.headers['x-api-key'] || (req.headers.authorization || '').replace(/^Bearer /, '');
@@ -529,7 +586,9 @@ const resumen = (id, e) => ({
   ...(rostros?.activo ? { carasAhora: e.carasAhora, reconocidos: e.reconocidos } : {}),
 });
 
-http.createServer((req, res) => {
+// async porque la gestión de cámaras habla con MediaMTX y hay que esperar
+// su respuesta antes de contestar al panel.
+http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const ruta = url.pathname;
 
@@ -549,6 +608,106 @@ http.createServer((req, res) => {
   if (m) {
     const e = camaras.get(m[1]);
     return e ? json(res, resumen(m[1], e)) : json(res, { error: 'cámara no encontrada' }, 404);
+  }
+
+  // --- Configuración de las cámaras (para la pantalla de gestión) -------
+  // Va aparte de /api/v1/camaras, que devuelve ESTADO. Aquí va lo que se
+  // puede editar, y nunca la contraseña RTSP.
+  if (ruta === '/api/v1/config/camaras' && req.method === 'GET') {
+    const lista = await Promise.all((cfg.camaras || []).map(async c => ({
+      ...publica(c),
+      enLinea: (await medios.estado(c.id)).enLinea,
+      analizando: camaras.get(c.id)?.estado === 'activa',
+    })));
+    return json(res, { camaras: lista });
+  }
+
+  // --- Alta de cámara ---
+  if (ruta === '/api/v1/config/camaras' && req.method === 'POST') {
+    let cuerpo;
+    try { cuerpo = JSON.parse(await leerCuerpo(req)); }
+    catch { return json(res, { error: 'cuerpo JSON no válido' }, 400); }
+
+    const v = validar(cuerpo, cfg.camaras || []);
+    if (!v.ok) return json(res, { error: v.error }, 400);
+
+    try {
+      // Primero MediaMTX: si la cámara no responde o la clave está mal,
+      // queremos enterarnos AHORA y no guardar una cámara que no funciona.
+      await medios.declarar(v.cam);
+      // Le damos un momento a que abra el flujo, para poder decirle al
+      // usuario si la cámara contestó o no.
+      await new Promise(r => setTimeout(r, 2500));
+      const est = await medios.estado(v.cam.id);
+
+      respaldar(RUTA_CFG);
+      cfg.camaras = [...(cfg.camaras || []), v.cam];
+      guardarConfig(RUTA_CFG, cfg);
+
+      arrancarCamara(v.cam);
+      nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      emitir({ tipo: 'camara_anadida', camara: v.cam.id, nombre: v.cam.nombre });
+      log(`cámara ${v.cam.id} añadida · ${sinClave(v.cam.rtspCamara)}`);
+
+      return json(res, {
+        ok: true, camara: publica(v.cam), enLinea: est.enLinea,
+        aviso: est.enLinea ? null
+          : 'La cámara quedó guardada pero todavía no llega imagen. Revisa la dirección, el usuario y la contraseña.',
+      }, 201);
+    } catch (e) {
+      try { await medios.quitar(v.cam.id); } catch {}   // no dejar basura
+      return json(res, { error: e.message }, 502);
+    }
+  }
+
+  // --- Edición y baja ---
+  const mcfg = ruta.match(/^\/api\/v1\/config\/camaras\/([^/]+)$/);
+  if (mcfg && req.method === 'PUT') {
+    const id = mcfg[1];
+    const i = (cfg.camaras || []).findIndex(c => c.id === id);
+    if (i < 0) return json(res, { error: 'cámara no encontrada' }, 404);
+
+    let cuerpo;
+    try { cuerpo = JSON.parse(await leerCuerpo(req)); }
+    catch { return json(res, { error: 'cuerpo JSON no válido' }, 400); }
+
+    const v = validar({ ...cuerpo, id }, cfg.camaras, id);
+    if (!v.ok) return json(res, { error: v.error }, 400);
+
+    try {
+      await medios.declarar(v.cam);
+      respaldar(RUTA_CFG);
+      cfg.camaras[i] = v.cam;
+      guardarConfig(RUTA_CFG, cfg);
+
+      pararCamara(id);
+      arrancarCamara(v.cam);
+      nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      emitir({ tipo: 'camara_editada', camara: id, nombre: v.cam.nombre });
+      return json(res, { ok: true, camara: publica(v.cam) });
+    } catch (e) { return json(res, { error: e.message }, 502); }
+  }
+
+  if (mcfg && req.method === 'DELETE') {
+    const id = mcfg[1];
+    const i = (cfg.camaras || []).findIndex(c => c.id === id);
+    if (i < 0) return json(res, { error: 'cámara no encontrada' }, 404);
+
+    pararCamara(id);
+    try { await medios.quitar(id); } catch (e) { log('MediaMTX:', e.message); }
+
+    respaldar(RUTA_CFG);
+    const [fuera] = cfg.camaras.splice(i, 1);
+    guardarConfig(RUTA_CFG, cfg);
+
+    // La fila en la nube se borra también, o el panel seguiría enseñando
+    // una cámara que ya no existe. Los EVENTOS que generó se quedan: son
+    // el histórico de aforo del hotel y no dejan de ser ciertos porque la
+    // cámara se haya quitado.
+    nube.borrarCamara?.(id);
+    emitir({ tipo: 'camara_borrada', camara: id, nombre: fuera.nombre });
+    log(`cámara ${id} dada de baja`);
+    return json(res, { ok: true });
   }
 
   // --- Reiniciar contadores de una cámara ---
@@ -749,6 +908,18 @@ http.createServer((req, res) => {
       log('reconocimiento facial NO disponible:', e.message);
     }
   } else log('reconocimiento facial desactivado en la config');
+
+  // Las rutas de MediaMTX se vuelven a declarar en cada arranque, porque
+  // MediaMTX guarda en memoria lo que se le manda por API. La fuente de la
+  // verdad es servicio.config.json y solo él: si fuera al revés tendríamos
+  // dos ficheros que pueden contradecirse y nadie sabría cuál manda.
+  //
+  // Las cámaras sin `rtspCamara` son las declaradas a mano en mediamtx.yml,
+  // de antes de que existiera esta pantalla. Esas no se tocan.
+  for (const c of cfg.camaras.filter(x => x.rtspCamara)) {
+    try { await medios.declarar(c); log(`ruta de medios declarada: ${c.id}`); }
+    catch (e) { log(`no se pudo declarar ${c.id} en MediaMTX: ${e.message}`); }
+  }
 
   for (const c of cfg.camaras) arrancarCamara(c);
 

@@ -10,7 +10,12 @@ http.createServer((req,res)=>{
   if(!f.startsWith(DIR)) { res.writeHead(403); return res.end(); }
   fs.readFile(f,(e,d)=>{
     if(e){res.writeHead(404);return res.end('no encontrado');}
-    res.writeHead(200,{'Content-Type':TIPOS[path.extname(f)]||'application/octet-stream'});
+    // Sin esto el navegador se queda con una copia vieja y sigue enseniando
+    // la version anterior del panel aunque el fichero ya haya cambiado.
+    res.writeHead(200,{
+      'Content-Type':TIPOS[path.extname(f)]||'application/octet-stream',
+      'Cache-Control':'no-store, must-revalidate',
+    });
     res.end(d);
   });
 }).listen(PUERTO,()=>console.log('panel en http://localhost:'+PUERTO));

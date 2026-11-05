@@ -214,6 +214,42 @@
   @keyframes latir { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
   @media (prefers-reduced-motion: reduce) { .latido { animation: none } }
 
+  /* --------------------------------------------------- ficha de cámara */
+  button.chico { padding: 5px 10px; font-size: 13px; }
+  /* La ficha va sobre el velo oscuro, así que necesita su propio panel:
+     .caja sola no trae fondo (en la pantalla de acceso el fondo es el de
+     la página). Sin esto los campos flotaban sobre el panel a medio ver. */
+  .ficha {
+    max-height: 88dvh; overflow-y: auto;
+    background: var(--superficie); border: 1px solid var(--borde);
+    border-radius: var(--r); padding: 18px 20px;
+  }
+  /* .caja button fuerza 100 % para el botón de acceso; aquí hay que
+     deshacerlo con más peso o "Cerrar" ocupa toda la fila del título. */
+  .ficha .titulo-fila h2 { margin: 0; white-space: nowrap; }
+  .ficha .titulo-fila button { width: auto; margin-top: 0; }
+  .ficha .principal { width: 100%; padding: 10px; }
+  .ficha .nota {
+    font-size: 13px; color: var(--tinta-2); line-height: 1.5;
+    margin: 0 0 4px; padding: 10px 12px;
+    background: color-mix(in srgb, var(--serie-1) 8%, transparent);
+    border-radius: var(--r);
+  }
+  .ficha label small { color: var(--tinta-3); font-weight: 400; }
+  .ficha small { display: block; margin-top: 4px; font-size: 12px; color: var(--tinta-3); line-height: 1.5; }
+  .ficha code { font-size: 11.5px; background: var(--fondo-2); padding: 1px 4px; border-radius: 3px; }
+  .ficha details { margin-top: 16px; }
+  .ficha summary { cursor: pointer; font-size: 13px; color: var(--tinta-2); }
+  .rejilla-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 0 12px; }
+  .aviso-error {
+    margin-top: 14px; padding: 10px 12px; border-radius: var(--r);
+    font-size: 13px; line-height: 1.5;
+    background: color-mix(in srgb, var(--mal) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mal) 35%, transparent);
+  }
+  .acciones-cam { display: flex; gap: 6px; }
+  .acciones-cam button { padding: 3px 8px; font-size: 12px; }
+
   /* ------------------------------------------------------------- mural */
   .mural { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
   .teja {
@@ -357,7 +393,11 @@
         <div class="flujo" id="flujo"><div class="vacio">Esperando eventos…</div></div>
       </div>
       <div class="tarjeta">
-        <h2 style="margin-bottom:12px">Cámaras</h2>
+        <div class="titulo-fila">
+          <h2>Cámaras</h2>
+          <span class="crece"></span>
+          <button id="btnAnadir" class="chico">Añadir</button>
+        </div>
         <div id="listaCamaras"><div class="vacio">—</div></div>
       </div>
     </div>
@@ -380,6 +420,63 @@
       <div class="tiras" id="clips"><div class="vacio">—</div></div>
     </div>
   </main>
+</div>
+
+<!-- ====================================================== ALTA DE CÁMARA -->
+<div id="veloCam" class="velo oculto">
+  <div class="caja ficha" style="max-width:520px">
+    <div class="titulo-fila" style="margin-bottom:4px">
+      <h2 id="fichaTitulo">Añadir cámara</h2>
+      <span class="crece"></span>
+      <button id="btnCerrarFicha" class="chico">Cerrar</button>
+    </div>
+
+    <p class="nota">
+      La dirección RTSP lleva el usuario y la contraseña de la cámara.
+      Se guarda <strong>solo en este aparato</strong>; no sube a la nube ni
+      vuelve a mostrarse.
+    </p>
+
+    <label>Identificador
+      <input id="camId" placeholder="recepcion" autocomplete="off">
+      <small>Letras, números y guiones. No se puede cambiar después.</small>
+    </label>
+    <label>Nombre
+      <input id="camNombre" placeholder="Recepción" autocomplete="off">
+    </label>
+    <label>Ubicación <small>(opcional)</small>
+      <input id="camUbicacion" placeholder="Planta baja" autocomplete="off">
+    </label>
+    <label>Dirección RTSP
+      <input id="camRtsp" placeholder="rtsp://usuario:clave@192.168.18.20:554/stream2"
+             autocomplete="off" spellcheck="false">
+      <small id="camRtspAyuda">
+        Tapo: <code>/stream2</code> · Hikvision: <code>/Streaming/Channels/102</code> ·
+        Dahua: <code>/cam/realmonitor?channel=1&amp;subtype=1</code>
+      </small>
+    </label>
+
+    <details>
+      <summary>Ajustes avanzados</summary>
+      <div class="rejilla-campos">
+        <label>Ancho <input id="camAncho" type="number" value="640" min="160" max="1920"></label>
+        <label>Alto  <input id="camAlto"  type="number" value="360" min="120" max="1080"></label>
+        <label>FPS   <input id="camFps"   type="number" value="5"   min="1"   max="15"></label>
+        <label>Umbral<input id="camUmbral" type="number" value="0.5" min="0.1" max="0.95" step="0.05"></label>
+      </div>
+      <small>
+        El detector aplasta la imagen a 640×640 pase lo que pase, así que
+        subir la resolución no mejora la detección: solo cuesta CPU. Súbela
+        si quieres ver mejor el vídeo o los clips.
+      </small>
+    </details>
+
+    <div id="fichaError" class="aviso-error oculto"></div>
+
+    <div style="display:flex;gap:8px;margin-top:16px">
+      <button id="btnGuardarCam" class="principal crece">Guardar</button>
+    </div>
+  </div>
 </div>
 
 <!-- ============================================================= VISOR -->
@@ -503,6 +600,10 @@ function arrancarDemo() {
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
   pintarCamaras(); pintarMural(); pintarFlujo(); pintarCifras(); pintarGrafico(); cargarMomentos(); cargarClips();
+  // En demostración no hay configuración que traer del aparato: las
+  // cámaras de esta vista son inventadas. Sin await, que esta función no
+  // es async y el navegador se quedaba en la pantalla de acceso.
+  cargarConfigCamaras();
 }
 
 // --------------------------------------------------------------- estado
@@ -520,6 +621,7 @@ async function arrancar() {
 async function cargarCamaras() {
   const { data } = await sb.from('camaras').select('*').order('nombre');
   camaras = data || [];
+  await cargarConfigCamaras();
   pintarMural();
   pintarCamaras();
   pintarCifras();
@@ -596,14 +698,150 @@ function pintarCamaras() {
       <div style="text-align:right;font-size:13px;color:var(--tinta-2);font-variant-numeric:tabular-nums">
         ${c.entradas ?? 0} ↓ · ${c.salidas ?? 0} ↑
       </div>
-      ${c.estado === 'activa' ? '<span class="ver">Ver ▸</span>' : ''}
+      <div class="acciones-cam">
+        ${c.estado === 'activa' ? '<button data-ver>Ver</button>' : ''}
+        <button data-editar>Editar</button>
+        <button data-borrar>Quitar</button>
+      </div>
     </div>`).join('');
 
-  n.querySelectorAll('.fila-cam').forEach(f => f.addEventListener('click', () => {
-    const c = camaras.find(x => x.id === f.dataset.cam);
-    if (c && c.estado === 'activa') abrirVisor(c);
-  }));
+  n.querySelectorAll('.fila-cam').forEach(f => {
+    const id = f.dataset.cam;
+    const c = () => camaras.find(x => x.id === id);
+    f.querySelector('[data-ver]')?.addEventListener('click', e => { e.stopPropagation(); abrirVisor(c()); });
+    f.querySelector('[data-editar]').addEventListener('click', e => { e.stopPropagation(); abrirFicha(id); });
+    f.querySelector('[data-borrar]').addEventListener('click', e => { e.stopPropagation(); quitarCamara(id); });
+    f.addEventListener('click', () => { const x = c(); if (x?.estado === 'activa') abrirVisor(x); });
+  });
 }
+
+/* ==========================================================================
+   ALTA Y BAJA DE CÁMARAS
+
+   Esto habla con el APARATO, no con Supabase. Tiene que ser así: la
+   dirección RTSP lleva el usuario y la contraseña de la cámara, y eso no
+   puede pasar por la nube. Se queda en el disco del hotel.
+
+   Consecuencia honesta: esta pantalla solo funciona desde la misma red que
+   el aparato. Desde el panel publicado en HTTPS el navegador bloquea la
+   llamada, y la interfaz lo dice en vez de fallar en silencio.
+   ========================================================================== */
+let editandoId = null;
+
+function abrirFicha(id = null) {
+  editandoId = id;
+  const cfg = configCamaras.find(c => c.id === id);
+
+  $('#fichaTitulo').textContent = id ? 'Editar cámara' : 'Añadir cámara';
+  $('#camId').value        = cfg?.id ?? '';
+  $('#camId').disabled     = !!id;    // es la clave en tres sitios a la vez
+  $('#camNombre').value    = cfg?.nombre ?? '';
+  $('#camUbicacion').value = cfg?.ubicacion ?? '';
+  $('#camAncho').value     = cfg?.ancho ?? 640;
+  $('#camAlto').value      = cfg?.alto ?? 360;
+  $('#camFps').value       = cfg?.fps ?? 5;
+  $('#camUmbral').value    = cfg?.umbral ?? 0.5;
+
+  // Al editar NUNCA se rellena la dirección: tendría la contraseña dentro
+  // y el aparato no nos la da. Vacío significa «deja la que ya hay».
+  $('#camRtsp').value = '';
+  $('#camRtsp').placeholder = cfg
+    ? `${cfg.rtspVisible}   (déjalo vacío para no cambiarla)`
+    : 'rtsp://usuario:clave@192.168.18.20:554/stream2';
+
+  $('#fichaError').classList.add('oculto');
+  $('#veloCam').classList.remove('oculto');
+  setTimeout(() => $(id ? '#camNombre' : '#camId').focus(), 50);
+}
+
+function cerrarFicha() { $('#veloCam').classList.add('oculto'); editandoId = null; }
+
+function errorFicha(txt) {
+  const n = $('#fichaError');
+  n.textContent = txt;
+  n.classList.remove('oculto');
+}
+
+async function guardarCamara() {
+  const b = $('#btnGuardarCam');
+  const cuerpo = {
+    id: $('#camId').value.trim(),
+    nombre: $('#camNombre').value.trim(),
+    ubicacion: $('#camUbicacion').value.trim(),
+    rtsp: $('#camRtsp').value.trim(),
+    ancho: +$('#camAncho').value, alto: +$('#camAlto').value,
+    fps: +$('#camFps').value, umbral: +$('#camUmbral').value,
+  };
+
+  $('#fichaError').classList.add('oculto');
+  b.disabled = true;
+  // El aparato abre la cámara y espera a ver si contesta antes de guardar,
+  // así que esto tarda unos segundos. Decirlo evita que se pulse dos veces.
+  b.textContent = editandoId ? 'Guardando…' : 'Probando la cámara…';
+
+  try {
+    const r = await fetch(
+      `${APARATO_BASE}/api/v1/config/camaras${editandoId ? '/' + encodeURIComponent(editandoId) : ''}`,
+      { method: editandoId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo) });
+
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return errorFicha(d.error || `El aparato respondió ${r.status}.`);
+
+    cerrarFicha();
+    await cargarConfigCamaras();
+    if (d.aviso) alert(d.aviso);
+  } catch {
+    errorFicha(location.protocol === 'https:'
+      ? 'No se puede gestionar cámaras desde el panel publicado: la configuración vive en el aparato, dentro de la red del hotel.'
+      : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?');
+  } finally {
+    b.disabled = false;
+    b.textContent = 'Guardar';
+  }
+}
+
+async function quitarCamara(id) {
+  const c = camaras.find(x => x.id === id);
+  // Confirmación explícita y que diga qué se pierde y qué no: quitar una
+  // cámara no borra su histórico, y eso tranquiliza al que duda.
+  if (!confirm(
+    `¿Quitar "${c?.nombre || id}"?\n\n` +
+    'Dejará de analizarse y desaparecerá del panel.\n' +
+    'Los conteos que ya generó se conservan.')) return;
+
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras/${encodeURIComponent(id)}`,
+                          { method: 'DELETE' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(d.error || `El aparato respondió ${r.status}.`);
+    await cargarConfigCamaras();
+    await cargarCamaras();
+    pintarCamaras(); pintarMural(); pintarCifras();
+  } catch {
+    alert(location.protocol === 'https:'
+      ? 'No se puede gestionar cámaras desde el panel publicado: la configuración vive en el aparato.'
+      : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?');
+  }
+}
+
+// Configuración editable de las cámaras. Va aparte de `camaras`, que es el
+// ESTADO que llega por la nube: aquí está lo que se puede cambiar.
+let configCamaras = [];
+
+async function cargarConfigCamaras() {
+  if (DEMO) { configCamaras = []; return; }
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras`, { cache: 'no-store' });
+    configCamaras = r.ok ? (await r.json()).camaras || [] : [];
+  } catch { configCamaras = []; }
+}
+
+$('#btnAnadir')?.addEventListener('click', () => abrirFicha(null));
+$('#btnCerrarFicha')?.addEventListener('click', cerrarFicha);
+$('#btnGuardarCam')?.addEventListener('click', guardarCamara);
+$('#veloCam')?.addEventListener('click', e => { if (e.target.id === 'veloCam') cerrarFicha(); });
 
 /* ==========================================================================
    VÍDEO EN VIVO · mural de cámaras y visor ampliado
@@ -956,7 +1194,12 @@ function cerrarVisor() {
 }
 $('#btnCerrarVisor')?.addEventListener('click', cerrarVisor);
 $('#velo')?.addEventListener('click', e => { if (e.target.id === 'velo') cerrarVisor(); });
-addEventListener('keydown', e => { if (e.key === 'Escape') cerrarVisor(); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  // La ficha esta por encima del visor: cerrar la de arriba primero.
+  if (!$('#veloCam').classList.contains('oculto')) cerrarFicha();
+  else cerrarVisor();
+});
 
 
 /* ==========================================================================
