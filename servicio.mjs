@@ -135,6 +135,12 @@ function emitirPistas(camaraId, ancho, alto, pistas, identidades, umbral) {
     x: p.caja.x / ancho, y: p.caja.y / alto,
     w: p.caja.w / ancho, h: p.caja.h / alto,
     score: +p.score.toFixed(2),
+    // Velocidad en anchos de pantalla por segundo. Con esto el panel puede
+    // mover la caja entre una actualización y la siguiente en vez de
+    // dejarla clavada: a 3,5 fps reales llega una cada 285 ms, y en ese
+    // rato una persona andando recorre media caja.
+    vx: +(p.vx / ancho).toFixed(4),
+    vy: +(p.vy / alto).toFixed(4),
     // El rastreador conserva pistas flojas a propósito —es lo que evita
     // perder a alguien que pasa un momento por detrás de una columna— pero
     // esas NO son personas contadas. Mandamos las dos clases y marcamos

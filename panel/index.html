@@ -204,6 +204,16 @@
   }
   .visor-pie label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 
+  /* Punto que late: distingue de un vistazo el dato en vivo del aparato
+     de los que vienen de la base de datos y pueden llevar un rato ahí. */
+  .latido {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ok); vertical-align: middle; margin-left: 5px;
+    animation: latir 2s ease-in-out infinite;
+  }
+  @keyframes latir { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
+  @media (prefers-reduced-motion: reduce) { .latido { animation: none } }
+
   /* ------------------------------------------------------------- mural */
   .mural { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
   .teja {
@@ -294,6 +304,11 @@
 
   <main>
     <div class="rejilla cifras">
+      <div class="tarjeta">
+        <div class="etiqueta">Viendo ahora <span class="latido" title="dato en vivo del aparato"></span></div>
+        <div class="numero" id="vivoTotal">—</div>
+        <div class="pie" id="vivoDetalle">esperando al aparato</div>
+      </div>
       <div class="tarjeta">
         <div class="etiqueta">Aforo ahora</div>
         <div class="numero" id="cifraAforo">—</div>
@@ -611,6 +626,41 @@ function pintarCamaras() {
 const superficies = [];
 let fuentePistas = null;     // UN solo EventSource para todas las cámaras
 let rafPistas = 0;
+let avisoPegado = false;     // hay un mensaje de error en pantalla
+const vivoPorCamara = new Map();   // id -> {firmes, t}
+
+/**
+ * Personas que las cámaras están viendo AHORA.
+ *
+ * No es lo mismo que el aforo, y conviene que se note: el aforo sale de
+ * restar salidas a entradas y cuenta a quien está dentro del hotel aunque
+ * no se le vea; esto cuenta cabezas delante del objetivo en este segundo.
+ *
+ * Viene del aparato por SSE, no de Supabase. A la nube no se mandan cinco
+ * mediciones por segundo: sería pagar almacenamiento por un dato que
+ * caduca en 200 ms.
+ */
+function pintarVivo() {
+  const n = $('#vivoTotal'), d = $('#vivoDetalle');
+  if (!n) return;
+
+  // Una cámara que lleva más de 5 s sin decir nada no está aportando un
+  // cero, está callada. Sumar su último valor seria inventar.
+  const limite = Date.now() - 5000;
+  const activas = [...vivoPorCamara.entries()].filter(([, v]) => v.t >= limite);
+
+  if (!activas.length) {
+    n.textContent = '—';
+    d.textContent = avisoPegado ? 'sin conexión con el aparato' : 'esperando al aparato';
+    return;
+  }
+
+  const total = activas.reduce((s, [, v]) => s + v.firmes, 0);
+  n.textContent = total;
+  d.textContent = activas.length === 1
+    ? 'en 1 cámara'
+    : `en ${activas.length} cámaras`;
+}
 
 function registrar(camara, video, canvas) {
   const s = { camara, video, canvas, pc: null, cola: [], ultimo: null };
@@ -697,6 +747,20 @@ function conectarPistas() {
   fuentePistas.addEventListener('pistas', e => {
     try {
       const d = JSON.parse(e.data);
+
+      // Llegan datos: el aviso de error que pudiera haber ya no vale.
+      // EventSource se reconecta solo, pero el mensaje se quedaba pegado y
+      // el panel seguía diciendo "sin detecciones" con todo funcionando.
+      if (avisoPegado) { avisoPegado = false; for (const s of superficies) contarEn(s, '—'); }
+
+      // Conteo en vivo por cámara, para la tarjeta de arriba. Se guarda
+      // aquí y no por superficie porque una cámara puede estar en el mural
+      // y en el visor a la vez, y entonces se contaría dos veces.
+      vivoPorCamara.set(d.camara, {
+        firmes: d.cajas.filter(c => c.firme).length,
+        t: Date.now(),
+      });
+      pintarVivo();
       // Se encola con sello de tiempo y se pinta con retardo, para que las
       // cajas no se adelanten a la imagen: llegan por HTTP y el vídeo por
       // WebRTC, dos caminos con latencias distintas.
@@ -710,6 +774,9 @@ function conectarPistas() {
   });
 
   fuentePistas.onerror = () => {
+    avisoPegado = true;
+    vivoPorCamara.clear();
+    pintarVivo();
     for (const s of superficies) contarEn(s, location.protocol === 'https:'
       ? 'detecciones en la red del hotel'
       : 'sin detecciones (¿corre servicio.mjs?)');
@@ -758,6 +825,18 @@ function pintarUna(s, mostrar) {
   if (marco) s.ultimo = marco;
   if (!s.ultimo) return;
 
+  // Entre una actualización y la siguiente pasan ~285 ms (el aparato va a
+  // 3-4 fps reales), y en ese rato una persona andando recorre media caja.
+  // Sin esto la caja se queda clavada y luego salta, que es exactamente lo
+  // que se ve como "tarda en cuadrar".
+  //
+  // Así que la movemos nosotros con la velocidad que trae cada pista. Es
+  // una suposición, no un dato: si la persona se para o gira, la caja se
+  // pasa. Por eso el tope — más allá de medio segundo la suposición ya no
+  // vale nada y es mejor una caja quieta que una inventada.
+  const TOPE_MS = 500;
+  const avance = Math.min(ahora - s.ultimo.t, TOPE_MS) / 1000;
+
   const cajas = s.ultimo.cajas;
 
   // Solo cuentan las firmes. El rastreador conserva pistas de poca
@@ -777,7 +856,9 @@ function pintarUna(s, mostrar) {
   g.textBaseline = 'top';
 
   for (const c of cajas) {
-    const x = c.x * W, y = c.y * H, w = c.w * W, h = c.h * H;
+    const x = (c.x + (c.vx || 0) * avance) * W;
+    const y = (c.y + (c.vy || 0) * avance) * H;
+    const w = c.w * W, h = c.h * H;
 
     // Un color por pista, estable: el mismo id mantiene el mismo tono
     // mientras cruza, que es justo lo que se quiere poder comprobar.
