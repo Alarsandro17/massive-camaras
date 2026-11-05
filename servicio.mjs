@@ -660,6 +660,24 @@ http.createServer(async (req, res) => {
     }
   }
 
+  // --- La dirección RTSP completa, con usuario y contraseña ------------
+  //
+  // Va en un endpoint propio y no en el listado a propósito. El listado lo
+  // pide el panel solo, cada vez que refresca; esto solo se pide cuando
+  // alguien pulsa "Mostrar". Así la contraseña no circula por la red una
+  // vez por minuto para que nadie la mire.
+  //
+  // Es la configuración del dueño del sistema, en su propia máquina, así
+  // que puede verla. Lo que no debe es verla sin pedirla.
+  const mrt = ruta.match(/^\/api\/v1\/config\/camaras\/([^/]+)\/rtsp$/);
+  if (mrt && req.method === 'GET') {
+    const c = (cfg.camaras || []).find(x => x.id === mrt[1]);
+    if (!c) return json(res, { error: 'cámara no encontrada' }, 404);
+    // Queda constancia de cuándo se mostró una credencial.
+    log(`dirección RTSP de ${c.id} mostrada en el panel`);
+    return json(res, { id: c.id, rtsp: c.rtspCamara || c.rtsp });
+  }
+
   // --- Edición y baja ---
   const mcfg = ruta.match(/^\/api\/v1\/config\/camaras\/([^/]+)$/);
   if (mcfg && req.method === 'PUT') {

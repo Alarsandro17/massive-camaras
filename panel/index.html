@@ -241,6 +241,17 @@
   .ficha details { margin-top: 16px; }
   .ficha summary { cursor: pointer; font-size: 13px; color: var(--tinta-2); }
   .rejilla-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 0 12px; }
+  .fila-campo { display: flex; gap: 6px; align-items: stretch; }
+  .fila-campo input { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  .ficha .fila-campo button { width: auto; margin: 0; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+  /* La direccion RTSP de cada camara, en la lista: monoespaciada para que
+     se lea un host y un puerto sin contarlos con el dedo. */
+  .rtsp-fila { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  .rtsp-fila code {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 11.5px; color: var(--tinta-3);
+  }
+  .rtsp-fila button { padding: 2px 7px; font-size: 11px; }
   .aviso-error {
     margin-top: 14px; padding: 10px 12px; border-radius: var(--r);
     font-size: 13px; line-height: 1.5;
@@ -462,8 +473,14 @@
       <input id="camUbicacion" placeholder="Planta baja" autocomplete="off">
     </label>
     <label>Dirección RTSP
-      <input id="camRtsp" placeholder="rtsp://usuario:clave@192.168.18.20:554/stream2"
-             autocomplete="off" spellcheck="false">
+      <div class="fila-campo">
+        <input id="camRtsp" placeholder="rtsp://usuario:clave@192.168.18.20:554/stream2"
+               autocomplete="off" spellcheck="false">
+        <button id="btnMostrarRtsp" type="button" class="oculto"
+                title="Traer la dirección guardada, con la contraseña">Mostrar</button>
+        <button id="btnCopiarRtsp" type="button"
+                title="Copiar al portapapeles">Copiar</button>
+      </div>
       <small id="camRtspAyuda">
         Tapo: <code>/stream2</code> · Hikvision: <code>/Streaming/Channels/102</code> ·
         Dahua: <code>/cam/realmonitor?channel=1&amp;subtype=1</code>
@@ -697,6 +714,9 @@ function pintarCifras() {
   $('#pieCamaras').textContent = activas === camaras.length ? 'todas en línea' : 'alguna caída';
 }
 
+/** La configuración de una cámara, si el aparato la conoce. */
+const cfgDe = id => configCamaras.find(c => c.id === id);
+
 function pintarCamaras() {
   const n = $('#listaCamaras');
   if (!camaras.length) { n.innerHTML = '<div class="vacio">Ninguna cámara registrada.</div>'; return; }
@@ -708,6 +728,11 @@ function pintarCamaras() {
         <div style="font-size:12px;color:var(--tinta-3)">
           ${esc(c.ubicacion || '')}${c.ubicacion ? ' · ' : ''}${c.personas ?? 0} ahora · ${c.fps ?? 0} fps
         </div>
+        ${cfgDe(c.id) ? `
+        <div class="rtsp-fila">
+          <code title="${esc(cfgDe(c.id).rtspVisible)}">${esc(cfgDe(c.id).rtspVisible)}</code>
+          <button data-copiar title="Copiar la dirección completa, con la contraseña">Copiar</button>
+        </div>` : ''}
       </div>
       <div style="text-align:right;font-size:13px;color:var(--tinta-2);font-variant-numeric:tabular-nums">
         ${c.entradas ?? 0} ↓ · ${c.salidas ?? 0} ↑
@@ -725,6 +750,11 @@ function pintarCamaras() {
     f.querySelector('[data-ver]')?.addEventListener('click', e => { e.stopPropagation(); abrirVisor(c()); });
     f.querySelector('[data-editar]').addEventListener('click', e => { e.stopPropagation(); abrirFicha(id); });
     f.querySelector('[data-borrar]').addEventListener('click', e => { e.stopPropagation(); quitarCamara(id); });
+    f.querySelector('[data-copiar]')?.addEventListener('click', async e => {
+      e.stopPropagation();
+      try { copiar(await pedirRtsp(id), e.currentTarget); }
+      catch (err) { alert('No se pudo leer la dirección: ' + err.message); }
+    });
     f.addEventListener('click', () => { const x = c(); if (x?.estado === 'activa') abrirVisor(x); });
   });
 }
@@ -761,8 +791,10 @@ function abrirFicha(id = null) {
   // y el aparato no nos la da. Vacío significa «deja la que ya hay».
   $('#camRtsp').value = '';
   $('#camRtsp').placeholder = cfg
-    ? `${cfg.rtspVisible}   (déjalo vacío para no cambiarla)`
+    ? `${cfg.rtspVisible}   (vacío = no cambiarla · «Mostrar» la trae entera)`
     : 'rtsp://usuario:clave@192.168.18.20:554/stream2';
+  // "Mostrar" solo tiene sentido editando: en un alta no hay nada guardado.
+  $('#btnMostrarRtsp').classList.toggle('oculto', !id);
 
   $('#fichaError').classList.add('oculto');
   $('#veloCam').classList.remove('oculto');
@@ -770,6 +802,46 @@ function abrirFicha(id = null) {
 }
 
 function cerrarFicha() { $('#veloCam').classList.add('oculto'); editandoId = null; }
+
+/** Trae del aparato la dirección completa, con contraseña. */
+async function pedirRtsp(id) {
+  const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras/${encodeURIComponent(id)}/rtsp`,
+                        { cache: 'no-store' });
+  if (!r.ok) throw new Error(`el aparato respondió ${r.status}`);
+  return (await r.json()).rtsp;
+}
+
+/**
+ * Copiar al portapapeles.
+ *
+ * navigator.clipboard solo existe en contextos seguros —HTTPS o
+ * localhost—, así que aquí va bien; pero si alguien abre el panel por la
+ * IP de la máquina no existe, y hay que recurrir al truco viejo del
+ * textarea o el botón no haría nada y nadie sabría por qué.
+ */
+async function copiar(texto, boton) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(texto);
+    else {
+      const t = document.createElement('textarea');
+      t.value = texto;
+      t.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(t); t.select();
+      document.execCommand('copy');
+      t.remove();
+    }
+    if (boton) {
+      const antes = boton.textContent;
+      boton.textContent = 'Copiado';
+      setTimeout(() => { boton.textContent = antes; }, 1400);
+    }
+    return true;
+  } catch {
+    // Si no se puede copiar, al menos que la vea para copiarla a mano.
+    prompt('Copia la dirección:', texto);
+    return false;
+  }
+}
 
 function errorFicha(txt) {
   const n = $('#fichaError');
@@ -857,7 +929,34 @@ async function cargarConfigCamaras() {
     const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras`, { cache: 'no-store' });
     configCamaras = r.ok ? (await r.json()).camaras || [] : [];
   } catch { configCamaras = []; }
+
+  // Repintar al llegar, no antes: esto tarda un viaje de red y los
+  // llamantes no siempre lo esperan. Sin esto, la dirección RTSP no salía
+  // en la lista porque se pintaba con la configuración todavía vacía.
+  if (typeof pintarCamaras === 'function') pintarCamaras();
 }
+
+$('#btnMostrarRtsp')?.addEventListener('click', async e => {
+  if (!editandoId) return;
+  const b = e.currentTarget;
+  b.disabled = true; b.textContent = '…';
+  try {
+    $('#camRtsp').value = await pedirRtsp(editandoId);
+    b.classList.add('oculto');        // ya está puesta: el botón sobra
+  } catch (err) {
+    errorFicha('No se pudo leer la dirección: ' + err.message);
+  } finally { b.disabled = false; b.textContent = 'Mostrar'; }
+});
+
+$('#btnCopiarRtsp')?.addEventListener('click', async e => {
+  // Si el campo está vacío estamos editando y la dirección no se ha
+  // traído todavía: la pedimos para copiar la de verdad, no el hueco.
+  let txt = $('#camRtsp').value.trim();
+  if (!txt && editandoId) {
+    try { txt = await pedirRtsp(editandoId); } catch { /* lo dirá el vacío */ }
+  }
+  if (txt) copiar(txt, e.currentTarget);
+});
 
 $('#btnAnadir')?.addEventListener('click', () => abrirFicha(null));
 $('#btnCerrarFicha')?.addEventListener('click', cerrarFicha);
