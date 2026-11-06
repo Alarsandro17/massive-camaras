@@ -102,7 +102,15 @@ export class Medios {
     this.auth = usuario ? 'Basic ' + Buffer.from(`${usuario}:${clave}`).toString('base64') : null;
   }
 
-  async _peticion(metodo, ruta, cuerpo) {
+  /**
+   * @param {number[]} tolerar  estados que NO son error para quien llama y que
+   *   por tanto se devuelven en vez de lanzar. Sin esto, `declarar` no podía
+   *   actualizar una ruta existente: MediaMTX contesta 400 "path already
+   *   exists" y el error saltaba aquí, de modo que el PATCH de más abajo era
+   *   código inalcanzable. Se notaba al cambiar la IP de una cámara ya dada
+   *   de alta, que es justo lo que pasa cuando el router le da otra.
+   */
+  async _peticion(metodo, ruta, cuerpo, tolerar = []) {
     const r = await fetch(this.api + ruta, {
       method: metodo,
       headers: {
@@ -114,7 +122,7 @@ export class Medios {
     });
     if (r.status === 401 || r.status === 403)
       throw new Error('MediaMTX rechazó las credenciales de la API. Revisa el usuario "backend" en mediamtx.yml.');
-    if (!r.ok && r.status !== 404) {
+    if (!r.ok && r.status !== 404 && !tolerar.includes(r.status)) {
       let d = ''; try { d = (await r.json()).error || ''; } catch {}
       throw new Error(`MediaMTX respondió ${r.status}${d ? ': ' + d : ''}`);
     }
@@ -128,7 +136,8 @@ export class Medios {
       rtspTransport: 'tcp',       // UDP se pierde en wifi y la imagen se rompe
       sourceOnDemand: false,      // queremos el flujo abierto para analizar
     };
-    const r = await this._peticion('POST', `/v3/config/paths/add/${encodeURIComponent(cam.id)}`, conf);
+    const r = await this._peticion(
+      'POST', `/v3/config/paths/add/${encodeURIComponent(cam.id)}`, conf, [400, 409]);
     if (r.status === 400 || r.status === 409)   // ya existía: la actualizamos
       await this._peticion('PATCH', `/v3/config/paths/patch/${encodeURIComponent(cam.id)}`, conf);
   }
