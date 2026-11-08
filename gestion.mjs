@@ -30,6 +30,45 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+
+// ===================== CÁMARAS QUE ENVÍAN (RTMP) ============================
+//
+// Hay dos orígenes. Con RTSP el aparato va a buscar la cámara. Con RTMP es la
+// cámara —una Dahua, por ejemplo— la que envía el vídeo al servidor, y por eso
+// sirve para cámaras que están lejos y no se pueden alcanzar desde aquí.
+//
+// Una cámara RTMP son DOS rutas en MediaMTX, no una:
+//
+//   ent-<clave>   donde PUBLICA la cámara. Su nombre es el secreto: quien lo
+//                 conoce puede enviar vídeo, así que es largo y aleatorio.
+//   <id>          la de siempre, la que leen el servicio y el panel. Se alimenta
+//                 de la anterior por RTSP local.
+//
+// Por qué no publicar directamente en <id>: el id es corto, se ve en el panel y
+// viaja a la nube (el panel guarda dónde se ve cada cámara). Si fuera también
+// la llave de entrada, cualquiera que viera el panel podría mandar vídeo falso
+// a esa cámara. Separadas, lo que da acceso se queda en el aparato —igual que
+// la contraseña RTSP— y a la nube solo va el id.
+//
+// Por qué una clave en la ruta y no usuario y contraseña: MediaMTX solo deja
+// cambiar su lista de usuarios entera y sin poder leer las contraseñas que ya
+// tiene, así que añadir un usuario por cámara obligaba a reescribir las demás
+// a ciegas. Y la clave en la ruta es lo que cualquier cámara sabe poner: es lo
+// que piden YouTube o Twitch, y lo que cabe en el campo «ruta» de una Dahua.
+// En RTMP las dos cosas viajan igual de a la vista, así que no se pierde nada.
+//
+// La regla de mediamtx.yml que deja publicar solo en rutas ent-<16 hex> tiene
+// que coincidir con esto. Y una ruta que no se declaró por API no existe para
+// MediaMTX, así que nadie puede inventarse una y colar vídeo.
+
+const LARGO_CLAVE_ENTRADA = 8;     // bytes → 16 caracteres hexadecimales (64 bits)
+
+/** Clave nueva para la ruta de entrada. */
+export const nuevaClaveEntrada = () => crypto.randomBytes(LARGO_CLAVE_ENTRADA).toString('hex');
+
+/** Nombre de la ruta donde publica la cámara. Es el secreto: no se registra ni se manda a la nube. */
+export const rutaEntrada = cam => `ent-${cam.claveEntrada}`;
 
 /** Oculta la contraseña de una URL RTSP para poder enseñarla o registrarla. */
 export function sinClave(url) {
@@ -40,7 +79,7 @@ export function sinClave(url) {
  * Valida y normaliza lo que llega del panel.
  * @returns {{ok:true, cam:object} | {ok:false, error:string}}
  */
-export function validar(cuerpo, existentes, editando = null) {
+export function validar(cuerpo, existentes, editando = null, { rtspBase = 'rtsp://localhost:8554' } = {}) {
   const id = String(cuerpo.id || '').trim().toLowerCase();
 
   // El id acaba siendo una ruta de MediaMTX, una clave primaria en Postgres
@@ -55,37 +94,59 @@ export function validar(cuerpo, existentes, editando = null) {
   const nombre = String(cuerpo.nombre || '').trim();
   if (!nombre) return { ok: false, error: 'Falta el nombre.' };
 
-  const rtsp = String(cuerpo.rtsp || '').trim();
   const previa = editando ? existentes.find(c => c.id === editando) : null;
-  // Al editar, dejar la URL vacía significa «no la toques»: el panel nunca
-  // recibe la contraseña, así que no puede devolverla.
-  const url = rtsp || previa?.rtspCamara || '';
-  if (!url) return { ok: false, error: 'Falta la dirección RTSP de la cámara.' };
-  if (!/^rtsps?:\/\//i.test(url))
-    return { ok: false, error: 'La dirección debe empezar por rtsp:// o rtsps://' };
+
+  // El origen es lo que ES la cámara, no un ajuste: una RTSP se busca, una
+  // RTMP espera. Cambiarlo al editar dejaría una ruta de MediaMTX huérfana y
+  // una dirección que ya no significa nada; para eso se quita y se vuelve a
+  // dar de alta. Lo anterior a esta pantalla no tiene `origen` y es RTSP.
+  const origen = previa ? (previa.origen || 'rtsp')
+                        : (cuerpo.origen === 'rtmp' ? 'rtmp' : 'rtsp');
+
+  let url = '';
+  if (origen === 'rtsp') {
+    const rtsp = String(cuerpo.rtsp || '').trim();
+    // Al editar, dejar la URL vacía significa «no la toques»: el panel nunca
+    // recibe la contraseña, así que no puede devolverla.
+    url = rtsp || previa?.rtspCamara || '';
+    if (!url) return { ok: false, error: 'Falta la dirección RTSP de la cámara.' };
+    if (!/^rtsps?:\/\//i.test(url))
+      return { ok: false, error: 'La dirección debe empezar por rtsp:// o rtsps://' };
+  }
 
   const num = (v, def, min, max) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   };
 
-  return { ok: true, cam: {
+  const base = {
     id,
     nombre,
     ubicacion: String(cuerpo.ubicacion || '').trim() || null,
-    // rtspCamara = la de verdad, con credenciales. Es la que se le da a
-    // MediaMTX y la única que se guarda en disco.
-    rtspCamara: url,
+    origen,
     // rtsp = de dónde LEE el servicio: siempre de MediaMTX, nunca de la
     // cámara. Esta es la regla que impide dos conexiones a la cámara.
-    rtsp: `rtsp://localhost:8554/${id}`,
+    rtsp: `${rtspBase}/${id}`,
     ancho: num(cuerpo.ancho, 640, 160, 1920),
     alto:  num(cuerpo.alto,  360, 120, 1080),
     fps:   num(cuerpo.fps,   5,   1,   15),
     umbral: num(cuerpo.umbral, 0.5, 0.1, 0.95),
     linea: cuerpo.linea || { a: { x: 0.5, y: 0.1 }, b: { x: 0.5, y: 0.9 },
                              margen: 0.03, confirmar: 2 },
-  } };
+  };
+
+  if (origen === 'rtmp') {
+    // La clave se conserva al editar: cambiarla corta a la cámara hasta que
+    // alguien reescriba la dirección en ella. Solo se renueva si se pide
+    // (se filtró, o se quiere echar a una cámara que ya no es de uno).
+    const conservar = previa?.claveEntrada && !cuerpo.regenerarClave;
+    return { ok: true, cam: { ...base,
+      claveEntrada: conservar ? previa.claveEntrada : nuevaClaveEntrada() } };
+  }
+
+  // rtspCamara = la de verdad, con credenciales. Es la que se le da a
+  // MediaMTX y la única que se guarda en disco.
+  return { ok: true, cam: { ...base, rtspCamara: url } };
 }
 
 /**
@@ -97,9 +158,12 @@ export function validar(cuerpo, existentes, editando = null) {
  * que pueden contradecirse.
  */
 export class Medios {
-  constructor({ api = 'http://localhost:9997', usuario, clave } = {}) {
+  constructor({ api = 'http://localhost:9997', usuario, clave, rtsp = 'rtsp://localhost:8554' } = {}) {
     this.api = api.replace(/\/$/, '');
     this.auth = usuario ? 'Basic ' + Buffer.from(`${usuario}:${clave}`).toString('base64') : null;
+    // Dónde ofrece MediaMTX su RTSP. Una cámara RTMP se lee de aquí misma:
+    // la ruta pública se alimenta de la ruta de entrada por esta dirección.
+    this.rtsp = rtsp.replace(/\/$/, '');
   }
 
   /**
@@ -129,21 +193,76 @@ export class Medios {
     return r;
   }
 
-  /** Crea o reemplaza la ruta. Idempotente a propósito: reintentar no rompe. */
+  /** Crea o reemplaza una ruta. Idempotente a propósito: reintentar no rompe. */
+  async _ruta(nombre, conf) {
+    const r = await this._peticion(
+      'POST', `/v3/config/paths/add/${encodeURIComponent(nombre)}`, conf, [400, 409]);
+    if (r.status === 400 || r.status === 409)   // ya existía: la actualizamos
+      await this._peticion('PATCH', `/v3/config/paths/patch/${encodeURIComponent(nombre)}`, conf);
+  }
+
   async declarar(cam) {
-    const conf = {
-      source: cam.rtspCamara,
+    const lectura = {
       rtspTransport: 'tcp',       // UDP se pierde en wifi y la imagen se rompe
       sourceOnDemand: false,      // queremos el flujo abierto para analizar
     };
-    const r = await this._peticion(
-      'POST', `/v3/config/paths/add/${encodeURIComponent(cam.id)}`, conf, [400, 409]);
-    if (r.status === 400 || r.status === 409)   // ya existía: la actualizamos
-      await this._peticion('PATCH', `/v3/config/paths/patch/${encodeURIComponent(cam.id)}`, conf);
+
+    if (cam.origen === 'rtmp') {
+      // Primero la de entrada, para que exista cuando la pública vaya a por
+      // ella. `publisher` = no tiene fuente propia, espera a que alguien
+      // publique.
+      await this._ruta(rutaEntrada(cam), { source: 'publisher' });
+      await this._ruta(cam.id, { ...lectura, source: `${this.rtsp}/${rutaEntrada(cam)}` });
+      return;
+    }
+
+    await this._ruta(cam.id, { ...lectura, source: cam.rtspCamara });
   }
 
-  async quitar(id) {
-    await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(id)}`);
+  /** @param {string|object} cam  el id, o la cámara entera (una RTMP lleva dos rutas) */
+  async quitar(cam) {
+    const c = typeof cam === 'string' ? { id: cam } : cam;
+    await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(c.id)}`);
+    if (c.origen === 'rtmp' && c.claveEntrada) await this.quitarRuta(rutaEntrada(c));
+  }
+
+  /** Borra una ruta suelta. Al borrar la de entrada se corta a quien esté publicando. */
+  async quitarRuta(nombre) {
+    await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(nombre)}`);
+  }
+
+  /**
+   * ¿Está la cámara enviando de verdad a su ruta de entrada?
+   *
+   * Es distinto de `estado()`: ese dice si hay imagen en la ruta pública, y
+   * una cámara RTMP puede estar enviando y tardar unos segundos en que la
+   * pública la recoja. Para la persona que acaba de teclear la dirección en
+   * la Dahua, lo útil es saber si LLEGÓ, y de dónde.
+   */
+  async estadoEntrada(cam) {
+    try {
+      const r = await this._peticion('GET', `/v3/paths/get/${encodeURIComponent(rutaEntrada(cam))}`);
+      if (r.status === 404) return { existe: false, publicando: false };
+      const d = await r.json();
+      const publicando = !!d.ready && d.source?.type === 'rtmpConn';
+
+      let desde = null;
+      if (publicando && d.source.id) {
+        // La IP desde la que llega confirma que es LA cámara (y no otra
+        // cosa) y ayuda a ver por qué red está saliendo.
+        try {
+          const c = await (await this._peticion('GET',
+            `/v3/rtmpconns/get/${encodeURIComponent(d.source.id)}`)).json();
+          desde = String(c.remoteAddr || '').replace(/^\[(.*)\]:\d+$/, '$1').replace(/:\d+$/, '') || null;
+        } catch { /* es un dato de cortesía */ }
+      }
+      return {
+        existe: true, publicando,
+        pistas: d.tracks || [],
+        bytes: d.inboundBytes ?? d.bytesReceived ?? 0,
+        desde,
+      };
+    } catch { return { existe: false, publicando: false }; }
   }
 
   /** ¿Está llegando imagen de verdad? Es lo que el panel quiere saber. */
@@ -185,11 +304,16 @@ export function respaldar(ruta) {
   } catch { /* no poder respaldar no es motivo para impedir el cambio */ }
 }
 
-/** Lo que se le puede enseñar al panel: todo menos la contraseña. */
+/**
+ * Lo que se le puede enseñar al panel: todo menos la contraseña RTSP y la
+ * clave de entrada RTMP. Esas se piden aparte, y solo cuando alguien las mira.
+ */
 export function publica(cam) {
+  const rtmp = cam.origen === 'rtmp';
   return {
     id: cam.id, nombre: cam.nombre, ubicacion: cam.ubicacion ?? null,
-    rtspVisible: sinClave(cam.rtspCamara || cam.rtsp),
+    origen: rtmp ? 'rtmp' : 'rtsp',
+    rtspVisible: rtmp ? null : sinClave(cam.rtspCamara || cam.rtsp),
     ancho: cam.ancho, alto: cam.alto, fps: cam.fps, umbral: cam.umbral,
     linea: cam.linea,
   };

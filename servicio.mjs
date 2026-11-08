@@ -25,10 +25,14 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Registro } from './reconocimiento/registro.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
-import { Medios, validar, guardarConfig, respaldar, publica, sinClave } from './gestion.mjs';
+import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada } from './gestion.mjs';
+import { servidor as servidorRtmp, urlEntrada, hostValido, puertoValido } from './entrada-rtmp.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
-const cfg = JSON.parse(fs.readFileSync(path.join(AQUI, 'servicio.config.json'), 'utf8'));
+// SERVICIO_CONFIG existe para poder probar con otra configuración (sin nube,
+// con otro puerto) sin tocar la de verdad. En uso normal no se define.
+const RUTA_CFG = process.env.SERVICIO_CONFIG || path.join(AQUI, 'servicio.config.json');
+const cfg = JSON.parse(fs.readFileSync(RUTA_CFG, 'utf8'));
 
 const LADO = 640;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -52,11 +56,14 @@ const registro = cfgRostros.activo
   : null;
 
 // --- gestión de cámaras en caliente ---
-const RUTA_CFG = path.join(AQUI, 'servicio.config.json');
+// Dónde ofrece MediaMTX su RTSP. De aquí lee el servicio cada cámara y de aquí
+// se alimenta la ruta pública de una cámara RTMP.
+const RTSP_BASE = (cfg.medios?.rtsp || 'rtsp://localhost:8554').replace(/\/$/, '');
 const medios = new Medios({
   api: cfg.medios?.api || 'http://localhost:9997',
   usuario: cfg.medios?.usuario || 'backend',
   clave: cfg.medios?.clave || '',
+  rtsp: RTSP_BASE,
 });
 
 /**
@@ -565,6 +572,22 @@ function leerCuerpo(req, tope = 1e5) {
   });
 }
 
+/**
+ * Todo lo que hay que escribir en la cámara: servidor, puerto, ruta y la
+ * dirección completa. `servidor` trae además las alternativas (IP pública, IP
+ * de la red) para que el panel deje elegir cuál enseñar.
+ */
+async function datosEntrada(c) {
+  const srv = await servidorRtmp(cfg.entradaRtmp || {});
+  const ruta = rutaEntrada(c);
+  return {
+    id: c.id, host: srv.host, puerto: srv.puerto, ruta,
+    url: urlEntrada(srv.host, srv.puerto, ruta),
+    servidor: srv,
+    estado: await medios.estadoEntrada(c),
+  };
+}
+
 function autorizado(req) {
   if (!cfg.apiKey) return true;
   const h = req.headers['x-api-key'] || (req.headers.authorization || '').replace(/^Bearer /, '');
@@ -594,6 +617,10 @@ http.createServer(async (req, res) => {
 
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+  // Sin esto el navegador rechaza el PUT y el DELETE del panel (editar y
+  // quitar cámaras, guardar el servidor RTMP): solo GET, HEAD y POST pasan
+  // sin que el servidor diga expresamente que los admite.
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
 
   if (ruta === '/api/v1/salud') return json(res, { ok: true, camaras: camaras.size, eventos: eventos.length });
@@ -618,8 +645,40 @@ http.createServer(async (req, res) => {
       ...publica(c),
       enLinea: (await medios.estado(c.id)).enLinea,
       analizando: camaras.get(c.id)?.estado === 'activa',
+      // Una cámara que envía puede estar bien y aun así sin llegar nada:
+      // todavía no se escribió su dirección en ella. El panel necesita
+      // distinguir «esperando a la cámara» de «se cayó».
+      ...(c.origen === 'rtmp' ? { entrada: await medios.estadoEntrada(c) } : {}),
     })));
     return json(res, { camaras: lista });
+  }
+
+  // --- Servidor al que envían las cámaras RTMP --------------------------
+  //
+  // Lo que se le dice a la cámara que escriba en su campo «servidor». GET lo
+  // propone (el guardado, o si no hay, la IP pública y la de la red local);
+  // PUT guarda el nombre elegido para que no haya que proponerlo cada vez.
+  if (ruta === '/api/v1/config/servidor-rtmp' && req.method === 'GET')
+    return json(res, await servidorRtmp(cfg.entradaRtmp || {}));
+
+  if (ruta === '/api/v1/config/servidor-rtmp' && req.method === 'PUT') {
+    let cuerpo;
+    try { cuerpo = JSON.parse(await leerCuerpo(req)); }
+    catch { return json(res, { error: 'cuerpo JSON no válido' }, 400); }
+
+    const host = String(cuerpo.host ?? '').trim();
+    // Vacío es válido: «olvida el nombre y vuelve a proponer uno».
+    if (host && !hostValido(host))
+      return json(res, { error: 'El servidor debe ser un nombre de dominio (camaras.midominio.pe) o una IP (200.1.2.3), sin rtmp:// ni puerto.' }, 400);
+    const puerto = cuerpo.puerto == null || cuerpo.puerto === '' ? 1935 : Number(cuerpo.puerto);
+    if (!puertoValido(puerto))
+      return json(res, { error: 'El puerto debe estar entre 1 y 65535.' }, 400);
+
+    respaldar(RUTA_CFG);
+    cfg.entradaRtmp = { ...(cfg.entradaRtmp || {}), host, puerto };
+    guardarConfig(RUTA_CFG, cfg);
+    log(`servidor RTMP guardado: ${host || '(sin nombre: se propone uno)'}:${puerto}`);
+    return json(res, { ok: true, ...(await servidorRtmp(cfg.entradaRtmp)) });
   }
 
   // --- Alta de cámara ---
@@ -628,17 +687,27 @@ http.createServer(async (req, res) => {
     try { cuerpo = JSON.parse(await leerCuerpo(req)); }
     catch { return json(res, { error: 'cuerpo JSON no válido' }, 400); }
 
-    const v = validar(cuerpo, cfg.camaras || []);
+    const v = validar(cuerpo, cfg.camaras || [], null, { rtspBase: RTSP_BASE });
     if (!v.ok) return json(res, { error: v.error }, 400);
+    const esRtmp = v.cam.origen === 'rtmp';
 
     try {
       // Primero MediaMTX: si la cámara no responde o la clave está mal,
       // queremos enterarnos AHORA y no guardar una cámara que no funciona.
       await medios.declarar(v.cam);
-      // Le damos un momento a que abra el flujo, para poder decirle al
-      // usuario si la cámara contestó o no.
-      await new Promise(r => setTimeout(r, 2500));
-      const est = await medios.estado(v.cam.id);
+
+      // Una RTSP se prueba abriéndola. Una RTMP no se puede probar: no hay
+      // nada que abrir hasta que la cámara empiece a enviar, y eso pasa
+      // cuando alguien teclea la dirección en ella, que es DESPUÉS de este
+      // alta. Por eso aquí no se espera ni se avisa de «sin imagen»: el panel
+      // enseña la dirección y se queda mirando si llega.
+      let est = { enLinea: false };
+      if (!esRtmp) {
+        // Le damos un momento a que abra el flujo, para poder decirle al
+        // usuario si la cámara contestó o no.
+        await new Promise(r => setTimeout(r, 2500));
+        est = await medios.estado(v.cam.id);
+      }
 
       respaldar(RUTA_CFG);
       cfg.camaras = [...(cfg.camaras || []), v.cam];
@@ -647,17 +716,36 @@ http.createServer(async (req, res) => {
       arrancarCamara(v.cam);
       nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
       emitir({ tipo: 'camara_anadida', camara: v.cam.id, nombre: v.cam.nombre });
-      log(`cámara ${v.cam.id} añadida · ${sinClave(v.cam.rtspCamara)}`);
+      log(`cámara ${v.cam.id} añadida · ${esRtmp
+        ? 'RTMP, espera a que la cámara envíe'
+        : sinClave(v.cam.rtspCamara)}`);
 
       return json(res, {
         ok: true, camara: publica(v.cam), enLinea: est.enLinea,
-        aviso: est.enLinea ? null
+        ...(esRtmp ? { entrada: await datosEntrada(v.cam) } : {}),
+        aviso: (esRtmp || est.enLinea) ? null
           : 'La cámara quedó guardada pero todavía no llega imagen. Revisa la dirección, el usuario y la contraseña.',
       }, 201);
     } catch (e) {
-      try { await medios.quitar(v.cam.id); } catch {}   // no dejar basura
+      try { await medios.quitar(v.cam); } catch {}   // no dejar basura
       return json(res, { error: e.message }, 502);
     }
+  }
+
+  // --- Datos de conexión de una cámara RTMP -----------------------------
+  //
+  // Mismo criterio que la dirección RTSP: la clave de entrada da acceso, así
+  // que va en un endpoint propio y solo se pide cuando alguien la mira. El
+  // panel pregunta por el ESTADO (que no lleva clave) cada pocos segundos
+  // mientras espera a la cámara; los datos completos se piden una vez.
+  const men = ruta.match(/^\/api\/v1\/config\/camaras\/([^/]+)\/entrada(\/estado)?$/);
+  if (men && req.method === 'GET') {
+    const c = (cfg.camaras || []).find(x => x.id === men[1]);
+    if (!c) return json(res, { error: 'cámara no encontrada' }, 404);
+    if (c.origen !== 'rtmp') return json(res, { error: 'esta cámara no es de tipo RTMP' }, 400);
+    if (men[2]) return json(res, await medios.estadoEntrada(c));
+    log(`datos de conexión RTMP de ${c.id} mostrados en el panel`);
+    return json(res, await datosEntrada(c));
   }
 
   // --- La dirección RTSP completa, con usuario y contraseña ------------
@@ -673,6 +761,8 @@ http.createServer(async (req, res) => {
   if (mrt && req.method === 'GET') {
     const c = (cfg.camaras || []).find(x => x.id === mrt[1]);
     if (!c) return json(res, { error: 'cámara no encontrada' }, 404);
+    if (c.origen === 'rtmp')
+      return json(res, { error: 'esta cámara envía por RTMP: sus datos de conexión están en …/entrada' }, 400);
     // Queda constancia de cuándo se mostró una credencial.
     log(`dirección RTSP de ${c.id} mostrada en el panel`);
     return json(res, { id: c.id, rtsp: c.rtspCamara || c.rtsp });
@@ -689,11 +779,19 @@ http.createServer(async (req, res) => {
     try { cuerpo = JSON.parse(await leerCuerpo(req)); }
     catch { return json(res, { error: 'cuerpo JSON no válido' }, 400); }
 
-    const v = validar({ ...cuerpo, id }, cfg.camaras, id);
+    const v = validar({ ...cuerpo, id }, cfg.camaras, id, { rtspBase: RTSP_BASE });
     if (!v.ok) return json(res, { error: v.error }, 400);
 
     try {
+      const previa = cfg.camaras[i];
       await medios.declarar(v.cam);
+
+      // Clave nueva: la ruta con la clave vieja se borra, y con ella se
+      // corta a quien siguiera enviando con ella. Es el objetivo de
+      // renovarla: echar a una cámara que ya no debe estar.
+      const claveNueva = v.cam.origen === 'rtmp' && previa.claveEntrada !== v.cam.claveEntrada;
+      if (claveNueva) await medios.quitarRuta(rutaEntrada(previa));
+
       respaldar(RUTA_CFG);
       cfg.camaras[i] = v.cam;
       guardarConfig(RUTA_CFG, cfg);
@@ -702,7 +800,9 @@ http.createServer(async (req, res) => {
       arrancarCamara(v.cam);
       nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
       emitir({ tipo: 'camara_editada', camara: id, nombre: v.cam.nombre });
-      return json(res, { ok: true, camara: publica(v.cam) });
+      if (claveNueva) log(`cámara ${id}: clave de entrada RTMP renovada`);
+      return json(res, { ok: true, camara: publica(v.cam),
+                         ...(claveNueva ? { entrada: await datosEntrada(v.cam) } : {}) });
     } catch (e) { return json(res, { error: e.message }, 502); }
   }
 
@@ -723,7 +823,8 @@ http.createServer(async (req, res) => {
     }
 
     pararCamara(id);
-    try { await medios.quitar(id); } catch (e) { log('MediaMTX:', e.message); }
+    // La cámara entera, no solo el id: una RTMP tiene también su ruta de entrada.
+    try { await medios.quitar(cfg.camaras[i]); } catch (e) { log('MediaMTX:', e.message); }
 
     respaldar(RUTA_CFG);
     const [fuera] = cfg.camaras.splice(i, 1);
@@ -945,7 +1046,9 @@ http.createServer(async (req, res) => {
   //
   // Las cámaras sin `rtspCamara` son las declaradas a mano en mediamtx.yml,
   // de antes de que existiera esta pantalla. Esas no se tocan.
-  for (const c of cfg.camaras.filter(x => x.rtspCamara)) {
+  // Las RTMP no tienen rtspCamara —no hay a dónde ir a buscarlas— pero sí
+  // rutas que declarar: la de entrada, donde publicará la cámara.
+  for (const c of cfg.camaras.filter(x => x.rtspCamara || x.origen === 'rtmp')) {
     try { await medios.declarar(c); log(`ruta de medios declarada: ${c.id}`); }
     catch (e) { log(`no se pudo declarar ${c.id} en MediaMTX: ${e.message}`); }
   }

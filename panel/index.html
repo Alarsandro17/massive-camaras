@@ -252,6 +252,51 @@
     font-size: 11.5px; color: var(--tinta-3);
   }
   .rtsp-fila button { padding: 2px 7px; font-size: 11px; }
+
+  /* ---------------------------------- cámara que ENVÍA por RTMP (Dahua…) */
+  /* Dos opciones lado a lado: de dónde viene la cámara. Los inputs son
+     radios, así que hay que quitarles el 100 % que el CSS general da a
+     todos los input. */
+  .origen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 10px; }
+  .origen .opcion {
+    display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px;
+    border: 1px solid var(--borde); border-radius: var(--r); cursor: pointer;
+    color: var(--tinta); font-size: 13px; line-height: 1.35;
+  }
+  .origen .opcion input { width: auto; margin-top: 2px; }
+  .origen .opcion:has(input:checked) {
+    border-color: var(--serie-1);
+    background: color-mix(in srgb, var(--serie-1) 7%, transparent);
+  }
+  .origen .opcion:has(input:disabled) { cursor: default; }
+  .origen .opcion:has(input:disabled:not(:checked)) { opacity: .45; }
+  @media (max-width: 480px) { .origen { grid-template-columns: 1fr; } }
+
+  .estado-rtmp {
+    display: flex; align-items: center; gap: 8px; margin: 12px 0 2px;
+    padding: 9px 12px; border-radius: var(--r); font-size: 13px;
+    background: color-mix(in srgb, var(--tinta) 5%, transparent);
+  }
+  .estado-rtmp .punto { margin-right: 0; flex: none; }
+  .estado-rtmp.llega { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+  .datos-rtmp label { margin-top: 12px; }
+  .datos-rtmp .fila-campo { margin-top: 4px; }
+  .datos-rtmp .fila-campo input[readonly] { background: color-mix(in srgb, var(--tinta) 4%, transparent); }
+  .alternativas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+  .alternativas span { font-size: 12px; color: var(--tinta-3); }
+  .ficha .alternativas button { width: auto; margin: 0; padding: 2px 8px; font-size: 11.5px; }
+  .aviso-red {
+    margin-top: 12px; padding: 10px 12px; border-radius: var(--r);
+    font-size: 13px; line-height: 1.5; color: var(--tinta);
+    background: color-mix(in srgb, #e0a000 14%, transparent);
+    border: 1px solid color-mix(in srgb, #e0a000 40%, transparent);
+  }
+  .pasos { margin: 8px 0 0; padding-left: 20px; font-size: 13px; color: var(--tinta-2); line-height: 1.65; }
+  .pasos li { margin-bottom: 4px; }
+  .ficha pre {
+    margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; overflow-x: auto;
+    font-size: 11.5px; background: var(--fondo-2, color-mix(in srgb, var(--tinta) 5%, transparent));
+  }
   .aviso-error {
     margin-top: 14px; padding: 10px 12px; border-radius: var(--r);
     font-size: 13px; line-height: 1.5;
@@ -456,10 +501,31 @@
       <button id="btnCerrarFicha" class="chico">Cerrar</button>
     </div>
 
-    <p class="nota">
+    <!-- De dónde viene la cámara. Solo se elige al dar de alta: una RTSP se
+         busca y una RTMP espera, y cambiarlo después dejaría rutas huérfanas. -->
+    <div class="origen" id="bloqueOrigen">
+      <label class="opcion">
+        <input type="radio" name="camOrigen" value="rtsp" checked>
+        <span><strong>En mi red</strong> · RTSP
+          <small>El aparato va a buscar la cámara por su dirección.</small></span>
+      </label>
+      <label class="opcion">
+        <input type="radio" name="camOrigen" value="rtmp">
+        <span><strong>Cámara externa</strong> · RTMP
+          <small>La cámara (una Dahua, por ejemplo) envía el vídeo a este servidor.</small></span>
+      </label>
+    </div>
+
+    <p class="nota" id="notaRtsp">
       La dirección RTSP lleva el usuario y la contraseña de la cámara.
       Se guarda <strong>solo en este aparato</strong>; no sube a la nube ni
       vuelve a mostrarse.
+    </p>
+    <p class="nota oculto" id="notaRtmp">
+      Al guardar te damos el <strong>nombre del servidor</strong> y la dirección
+      RTMP para escribirlos en la cámara. Hasta que envíe, la verás como
+      «esperando a la cámara». La clave de la dirección se queda
+      <strong>solo en este aparato</strong>.
     </p>
 
     <label>Identificador
@@ -472,7 +538,7 @@
     <label>Ubicación <small>(opcional)</small>
       <input id="camUbicacion" placeholder="Planta baja" autocomplete="off">
     </label>
-    <label>Dirección RTSP
+    <label id="bloqueRtsp">Dirección RTSP
       <div class="fila-campo">
         <input id="camRtsp" placeholder="rtsp://usuario:clave@192.168.18.20:554/stream2"
                autocomplete="off" spellcheck="false">
@@ -486,6 +552,19 @@
         Dahua: <code>/cam/realmonitor?channel=1&amp;subtype=1</code>
       </small>
     </label>
+
+    <!-- Al EDITAR una cámara RTMP: ver lo que se escribió en ella, o renovarlo. -->
+    <div id="bloqueRtmpEdit" class="oculto">
+      <div style="margin-top:14px">
+        <button type="button" id="btnVerRtmp" class="chico" style="width:auto">Ver datos de conexión</button>
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;color:var(--tinta)">
+        <input type="checkbox" id="camRenovar" style="width:auto;margin-top:3px">
+        <span>Renovar la clave de la cámara
+          <small>Úsalo si la dirección se filtró. La cámara dejará de enviar
+          hasta que le escribas la nueva.</small></span>
+      </label>
+    </div>
 
     <details>
       <summary>Ajustes avanzados</summary>
@@ -507,6 +586,90 @@
     <div style="display:flex;gap:8px;margin-top:16px">
       <button id="btnGuardarCam" class="principal crece">Guardar</button>
     </div>
+  </div>
+</div>
+
+<!-- ================================ DATOS DE CONEXIÓN · cámara que envía (RTMP) -->
+<div id="veloRtmp" class="velo oculto">
+  <div class="caja ficha datos-rtmp" style="max-width:580px">
+    <div class="titulo-fila" style="margin-bottom:4px">
+      <h2 id="rtmpTitulo">Conectar la cámara</h2>
+      <span class="crece"></span>
+      <button id="btnCerrarRtmp" class="chico">Cerrar</button>
+    </div>
+
+    <div id="rtmpEstado" class="estado-rtmp">
+      <span class="punto no"></span><span>Esperando a la cámara…</span>
+    </div>
+
+    <label>Servidor <small>(el nombre o la IP que se escribe en la cámara)</small>
+      <div class="fila-campo">
+        <input id="rtmpHost" spellcheck="false" autocomplete="off" placeholder="camaras.tudominio.pe">
+        <button id="btnCopiarHost" type="button">Copiar</button>
+      </div>
+      <div class="alternativas" id="rtmpAlternativas"></div>
+    </label>
+
+    <div class="rejilla-campos">
+      <label>Puerto
+        <div class="fila-campo">
+          <input id="rtmpPuerto" type="number" min="1" max="65535" style="font-family:inherit">
+          <button id="btnCopiarPuerto" type="button">Copiar</button>
+        </div>
+      </label>
+      <label style="grid-column: span 2">Ruta <small>(la clave de esta cámara)</small>
+        <div class="fila-campo">
+          <input id="rtmpRuta" readonly spellcheck="false">
+          <button id="btnCopiarRuta" type="button">Copiar</button>
+        </div>
+      </label>
+    </div>
+
+    <label>Dirección completa
+      <div class="fila-campo">
+        <input id="rtmpUrl" readonly spellcheck="false">
+        <button id="btnCopiarUrl" type="button">Copiar</button>
+      </div>
+    </label>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+      <button id="btnGuardarServidor" type="button" class="chico oculto" style="width:auto">Guardar este servidor</button>
+      <small id="rtmpMsg" style="margin:0"></small>
+    </div>
+
+    <div id="rtmpAviso" class="aviso-red oculto"></div>
+
+    <details open>
+      <summary>Qué escribir en la cámara Dahua</summary>
+      <ol class="pasos">
+        <li>Entra en la web de la cámara: <strong>Configuración ▸ Red ▸ RTMP</strong>
+            (el nombre del menú cambia según el modelo y el firmware).</li>
+        <li>Activa <strong>RTMP</strong> y elige el <strong>flujo secundario</strong>
+            (Sub stream / Extra 1): pesa menos y sobra para contar personas.
+            El vídeo tiene que ir en <strong>H.264</strong>.</li>
+        <li>En <strong>Tipo de dirección</strong> elige <strong>Personalizada</strong> y pega la
+            <em>Dirección completa</em>. Si tu modelo solo tiene campos sueltos,
+            usa <em>Servidor</em>, <em>Puerto</em> y <em>Ruta</em> de arriba.</li>
+        <li>Guarda. En unos segundos el recuadro de arriba pasa a
+            «Cámara conectada».</li>
+      </ol>
+    </details>
+
+    <details>
+      <summary>Si la cámara está en otra red (no en este local)</summary>
+      <ol class="pasos">
+        <li>En el <strong>router de aquí</strong>, reenvía el puerto <strong>TCP 1935</strong>
+            a la IP de esta máquina (<code id="rtmpIpLan">—</code>), puerto 1935.
+            <strong>Solo ese</strong>: no abras el 4000, 8554, 8889 ni 9997.</li>
+        <li>Permite el 1935 en el Firewall de Windows (consola como administrador):
+          <pre id="rtmpNetsh">netsh advfirewall firewall add rule name="MediaMTX RTMP" dir=in action=allow protocol=TCP localport=1935</pre>
+          <button id="btnCopiarNetsh" type="button" class="chico" style="width:auto;margin-top:6px">Copiar comando</button>
+        </li>
+        <li>Usa un <strong>nombre</strong> en «Servidor» (un dominio tuyo, o uno gratuito de
+            DDNS) y no la IP: la IP pública de una oficina cambia sin avisar y la
+            cámara se quedaría enviando a un sitio donde ya no hay nadie.</li>
+      </ol>
+    </details>
   </div>
 </div>
 
@@ -728,7 +891,11 @@ function pintarCamaras() {
         <div style="font-size:12px;color:var(--tinta-3)">
           ${esc(c.ubicacion || '')}${c.ubicacion ? ' · ' : ''}${c.personas ?? 0} ahora · ${c.fps ?? 0} fps
         </div>
-        ${cfgDe(c.id) ? `
+        ${cfgDe(c.id)?.origen === 'rtmp' ? `
+        <div class="rtsp-fila">
+          <code title="La cámara envía por RTMP a este servidor">RTMP · ${esc(textoEntrada(cfgDe(c.id)))}</code>
+          <button data-rtmp title="Servidor, puerto y dirección para escribir en la cámara">Datos de conexión</button>
+        </div>` : cfgDe(c.id) ? `
         <div class="rtsp-fila">
           <code title="${esc(cfgDe(c.id).rtspVisible)}">${esc(cfgDe(c.id).rtspVisible)}</code>
           <button data-copiar title="Copiar la dirección completa, con la contraseña">Copiar</button>
@@ -750,6 +917,7 @@ function pintarCamaras() {
     f.querySelector('[data-ver]')?.addEventListener('click', e => { e.stopPropagation(); abrirVisor(c()); });
     f.querySelector('[data-editar]').addEventListener('click', e => { e.stopPropagation(); abrirFicha(id); });
     f.querySelector('[data-borrar]').addEventListener('click', e => { e.stopPropagation(); quitarCamara(id); });
+    f.querySelector('[data-rtmp]')?.addEventListener('click', e => { e.stopPropagation(); abrirDatosRtmp(id); });
     f.querySelector('[data-copiar]')?.addEventListener('click', async e => {
       e.stopPropagation();
       try { copiar(await pedirRtsp(id), e.currentTarget); }
@@ -790,11 +958,20 @@ function abrirFicha(id = null) {
   // Al editar NUNCA se rellena la dirección: tendría la contraseña dentro
   // y el aparato no nos la da. Vacío significa «deja la que ya hay».
   $('#camRtsp').value = '';
-  $('#camRtsp').placeholder = cfg
+  $('#camRtsp').placeholder = (cfg && cfg.origen !== 'rtmp')
     ? `${cfg.rtspVisible}   (vacío = no cambiarla · «Mostrar» la trae entera)`
     : 'rtsp://usuario:clave@192.168.18.20:554/stream2';
   // "Mostrar" solo tiene sentido editando: en un alta no hay nada guardado.
   $('#btnMostrarRtsp').classList.toggle('oculto', !id);
+
+  // El origen se elige al dar de alta y al editar queda fijo (ver validar()).
+  const origen = cfg?.origen || 'rtsp';
+  document.querySelectorAll('input[name=camOrigen]').forEach(r => {
+    r.checked = r.value === origen;
+    r.disabled = !!id;
+  });
+  $('#camRenovar').checked = false;
+  aplicarOrigen();
 
   $('#fichaError').classList.add('oculto');
   $('#veloCam').classList.remove('oculto');
@@ -802,6 +979,26 @@ function abrirFicha(id = null) {
 }
 
 function cerrarFicha() { $('#veloCam').classList.add('oculto'); editandoId = null; }
+
+/** 'rtsp' (el aparato busca la cámara) o 'rtmp' (la cámara envía al servidor). */
+function origenActual() {
+  if (editandoId) return cfgDe(editandoId)?.origen || 'rtsp';
+  return document.querySelector('input[name=camOrigen]:checked')?.value || 'rtsp';
+}
+
+function etiquetaGuardar() {
+  return (origenActual() === 'rtmp' && !editandoId) ? 'Guardar y ver datos de conexión' : 'Guardar';
+}
+
+/** Enseña de la ficha solo lo que corresponde al origen elegido. */
+function aplicarOrigen() {
+  const rtmp = origenActual() === 'rtmp';
+  $('#notaRtsp').classList.toggle('oculto', rtmp);
+  $('#bloqueRtsp').classList.toggle('oculto', rtmp);
+  $('#notaRtmp').classList.toggle('oculto', !rtmp || !!editandoId);
+  $('#bloqueRtmpEdit').classList.toggle('oculto', !(rtmp && editandoId));
+  $('#btnGuardarCam').textContent = etiquetaGuardar();
+}
 
 /** Trae del aparato la dirección completa, con contraseña. */
 async function pedirRtsp(id) {
@@ -856,15 +1053,20 @@ async function guardarCamara() {
     nombre: $('#camNombre').value.trim(),
     ubicacion: $('#camUbicacion').value.trim(),
     rtsp: $('#camRtsp').value.trim(),
+    origen: origenActual(),
+    regenerarClave: !!$('#camRenovar')?.checked,
     ancho: +$('#camAncho').value, alto: +$('#camAlto').value,
     fps: +$('#camFps').value, umbral: +$('#camUmbral').value,
   };
 
   $('#fichaError').classList.add('oculto');
   b.disabled = true;
-  // El aparato abre la cámara y espera a ver si contesta antes de guardar,
-  // así que esto tarda unos segundos. Decirlo evita que se pulse dos veces.
-  b.textContent = editandoId ? 'Guardando…' : 'Probando la cámara…';
+  // Una RTSP: el aparato abre la cámara y espera a ver si contesta antes de
+  // guardar, así que tarda unos segundos; decirlo evita que se pulse dos
+  // veces. Una RTMP no se prueba: no hay nada que abrir hasta que la cámara
+  // envíe, y eso pasa después, cuando se le escribe la dirección.
+  b.textContent = editandoId ? 'Guardando…'
+                : cuerpo.origen === 'rtmp' ? 'Creando…' : 'Probando la cámara…';
 
   try {
     const r = await fetch(
@@ -879,13 +1081,16 @@ async function guardarCamara() {
     cerrarFicha();
     await cargarConfigCamaras();
     if (d.aviso) alert(d.aviso);
+    // Cámara RTMP nueva (o con clave renovada): lo siguiente que hay que
+    // hacer es escribir la dirección en la cámara, así que se enseña ya.
+    if (d.entrada) abrirDatosRtmp(d.camara?.id || cuerpo.id, d.entrada);
   } catch {
     errorFicha(location.protocol === 'https:'
       ? 'No se puede gestionar cámaras desde el panel publicado: la configuración vive en el aparato, dentro de la red del hotel.'
       : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?');
   } finally {
     b.disabled = false;
-    b.textContent = 'Guardar';
+    b.textContent = etiquetaGuardar();
   }
 }
 
@@ -962,6 +1167,137 @@ $('#btnAnadir')?.addEventListener('click', () => abrirFicha(null));
 $('#btnCerrarFicha')?.addEventListener('click', cerrarFicha);
 $('#btnGuardarCam')?.addEventListener('click', guardarCamara);
 $('#veloCam')?.addEventListener('click', e => { if (e.target.id === 'veloCam') cerrarFicha(); });
+document.querySelectorAll('input[name=camOrigen]').forEach(r => r.addEventListener('change', aplicarOrigen));
+
+/* ==========================================================================
+   CÁMARAS QUE ENVÍAN (RTMP) · datos de conexión
+
+   Con RTSP el aparato va a buscar la cámara. Con RTMP es la cámara quien
+   envía, así que aquí no se pide ninguna dirección de la cámara: se le DA
+   una (servidor, puerto y ruta) para que la escriba. Mientras tanto se
+   pregunta al aparato cada 3 s si ya está llegando imagen.
+   ========================================================================== */
+let rtmpId = null, rtmpTimer = null, rtmpDatos = null;
+
+function textoEntrada(c) {
+  return c.entrada?.publicando
+    ? `recibiendo${c.entrada.desde ? ' de ' + c.entrada.desde : ''}`
+    : 'esperando a la cámara';
+}
+
+async function pedirEntrada(id) {
+  const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras/${encodeURIComponent(id)}/entrada`,
+                        { cache: 'no-store' });
+  if (!r.ok) throw new Error(`el aparato respondió ${r.status}`);
+  return r.json();
+}
+
+async function abrirDatosRtmp(id, datos = null) {
+  try { datos = datos || await pedirEntrada(id); }
+  catch (e) { return alert('No se pudieron leer los datos de conexión: ' + e.message); }
+  rtmpId = id; rtmpDatos = datos;
+  $('#rtmpTitulo').textContent = `Conectar «${cfgDe(id)?.nombre || id}»`;
+  $('#rtmpHost').value = datos.host;
+  $('#rtmpPuerto').value = datos.puerto;
+  $('#rtmpRuta').value = datos.ruta;
+  $('#rtmpMsg').textContent = '';
+  $('#rtmpIpLan').textContent = datos.servidor?.lan?.[0]?.ip || 'la IP de esta máquina';
+  pintarServidorRtmp();
+  pintarEstadoRtmp(datos.estado);
+  $('#veloRtmp').classList.remove('oculto');
+  clearInterval(rtmpTimer);
+  rtmpTimer = setInterval(vigilarRtmp, 3000);
+}
+
+function cerrarDatosRtmp() {
+  clearInterval(rtmpTimer); rtmpTimer = null; rtmpId = null;
+  $('#veloRtmp').classList.add('oculto');
+  cargarConfigCamaras();      // la lista enseña si la cámara ya envía
+}
+
+async function vigilarRtmp() {
+  const id = rtmpId;
+  if (!id) return;
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras/${encodeURIComponent(id)}/entrada/estado`,
+                          { cache: 'no-store' });
+    if (id === rtmpId) pintarEstadoRtmp(r.ok ? await r.json() : null);
+  } catch { if (id === rtmpId) pintarEstadoRtmp(null); }
+}
+
+function pintarEstadoRtmp(e) {
+  const n = $('#rtmpEstado');
+  const llega = !!e?.publicando;
+  n.classList.toggle('llega', llega);
+  n.innerHTML = `<span class="punto ${llega ? 'si' : 'no'}"></span><span></span>`;
+  n.lastElementChild.textContent = llega
+    ? `Cámara conectada${e.desde ? ' desde ' + e.desde : ''}${e.pistas?.length ? ' · ' + e.pistas.join(' + ') : ''}`
+    : e ? 'Esperando a la cámara… escribe estos datos en ella y guarda.'
+        : 'Sin respuesta del aparato. ¿Está corriendo servicio.mjs?';
+}
+
+const esRedLocal = h => h === 'localhost' || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+
+function pintarServidorRtmp() {
+  const srv = rtmpDatos.servidor || {};
+  const host = $('#rtmpHost').value.trim();
+  const puerto = $('#rtmpPuerto').value.trim();
+  $('#rtmpUrl').value = `rtmp://${host || '…'}:${puerto || '…'}/${rtmpDatos.ruta}`;
+
+  const alt = [];
+  if (srv.configurado) alt.push(['Guardado', srv.configurado]);
+  if (srv.publica) alt.push(['IP pública', srv.publica]);
+  for (const d of srv.lan || []) alt.push(['Red local', d.ip]);
+  const caja = $('#rtmpAlternativas');
+  caja.replaceChildren();
+  if (alt.length) {
+    const t = document.createElement('span'); t.textContent = 'Usar:'; caja.append(t);
+    for (const [etq, valor] of alt) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chico'; b.textContent = `${etq} · ${valor}`;
+      b.addEventListener('click', () => { $('#rtmpHost').value = valor; pintarServidorRtmp(); });
+      caja.append(b);
+    }
+  }
+
+  const cambiado = host !== (srv.configurado || '') || +puerto !== srv.puerto;
+  $('#btnGuardarServidor').classList.toggle('oculto', !cambiado || !host);
+
+  let aviso = '';
+  if (!host) aviso = 'Escribe el nombre o la IP del servidor.';
+  else if (esRedLocal(host)) aviso = 'Esta dirección es de la red local: solo la alcanzan cámaras que estén en este mismo local. Para una cámara en otra red hace falta un nombre o una IP pública y abrir el puerto en el router (más abajo).';
+  else if (host === srv.publica && host !== srv.configurado) aviso = 'Es la IP pública de esta conexión. Funciona si el router reenvía el puerto a esta máquina, pero puede cambiar sin aviso. Mejor un nombre (tu dominio o DDNS): escríbelo arriba y pulsa «Guardar este servidor».';
+  const n = $('#rtmpAviso');
+  n.textContent = aviso;
+  n.classList.toggle('oculto', !aviso);
+}
+
+async function guardarServidorRtmp() {
+  const b = $('#btnGuardarServidor'), msg = $('#rtmpMsg');
+  b.disabled = true; msg.textContent = '';
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/config/servidor-rtmp`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: $('#rtmpHost').value.trim(), puerto: +$('#rtmpPuerto').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = d.error || `El aparato respondió ${r.status}.`; return; }
+    rtmpDatos.servidor = d;
+    pintarServidorRtmp();
+    msg.textContent = 'Guardado. Las próximas cámaras usarán este servidor.';
+  } catch { msg.textContent = 'No se pudo conectar con el aparato.'; }
+  finally { b.disabled = false; }
+}
+
+$('#btnCerrarRtmp')?.addEventListener('click', cerrarDatosRtmp);
+$('#veloRtmp')?.addEventListener('click', e => { if (e.target.id === 'veloRtmp') cerrarDatosRtmp(); });
+$('#rtmpHost')?.addEventListener('input', () => rtmpDatos && pintarServidorRtmp());
+$('#rtmpPuerto')?.addEventListener('input', () => rtmpDatos && pintarServidorRtmp());
+$('#btnGuardarServidor')?.addEventListener('click', guardarServidorRtmp);
+for (const [btn, campo] of [['#btnCopiarHost', '#rtmpHost'], ['#btnCopiarPuerto', '#rtmpPuerto'],
+                            ['#btnCopiarRuta', '#rtmpRuta'], ['#btnCopiarUrl', '#rtmpUrl']])
+  $(btn)?.addEventListener('click', e => { const t = $(campo).value.trim(); if (t) copiar(t, e.currentTarget); });
+$('#btnCopiarNetsh')?.addEventListener('click', e => copiar($('#rtmpNetsh').textContent.trim(), e.currentTarget));
+$('#btnVerRtmp')?.addEventListener('click', () => { const id = editandoId; if (id) { cerrarFicha(); abrirDatosRtmp(id); } });
 
 /* ==========================================================================
    VÍDEO EN VIVO · mural de cámaras y visor ampliado
