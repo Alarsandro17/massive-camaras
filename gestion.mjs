@@ -75,6 +75,60 @@ export const rutaEntrada = cam => `live/ent-${cam.claveEntrada}`;
 // Los nombres de ruta llevan «/»: se codifica cada tramo, no el nombre entero.
 const enc = nombre => String(nombre).split("/").map(encodeURIComponent).join("/");
 
+// ===================== CÁMARA 360 EN 4 VISTAS ===============================
+//
+// Una cámara 360 entrega UNA imagen deformada (panorámica o de ojo de pez) y un
+// detector de personas entrenado con imágenes normales falla en ella: las
+// personas salen estiradas, torcidas o boca abajo. Hay que aplanarla primero.
+//
+// Se reparte en 4 vistas de 90° (frente, derecha, atrás, izquierda). Cada una
+// es una cámara más del sistema —con su umbral y su línea de conteo, porque lo
+// que es «entrada» en una vista no lo es en otra— y su vídeo lo produce ffmpeg
+// con el filtro v360 y lo publica en su propia ruta RTMP interna. Así el
+// servicio y el panel ven cuatro cámaras corrientes y no saben que existe el 360.
+//
+// La cámara madre solo RECIBE el vídeo: no se analiza ni sale en la lista.
+
+export const PARTES_360 = ['Frente', 'Derecha', 'Atrás', 'Izquierda'];
+
+const aGrados = r => r * 180 / Math.PI;
+const aRad = g => g * Math.PI / 180;
+const normalizar = g => ((g + 540) % 360) - 180;       // a [-180, 180)
+
+/** Las 4 cámaras que salen de una 360. */
+export function hijas360(padre, rtspBase = 'rtsp://localhost:8554') {
+  const v = padre.vista360;
+  return PARTES_360.map((parte, k) => {
+    const id = `${padre.id}-${k + 1}`;
+    return {
+      id,
+      nombre: `${padre.nombre} · ${parte}`,
+      ubicacion: padre.ubicacion ?? null,
+      origen: 'rtmp',                 // las alimenta nuestro propio ffmpeg
+      claveEntrada: nuevaClaveEntrada(),
+      rtsp: `${rtspBase}/${id}`,
+      ancho: 640, alto: 360,          // 16:9, que es lo que produce el filtro
+      fps: padre.fps ?? 5,
+      umbral: padre.umbral ?? 0.5,
+      linea: { a: { x: 0.5, y: 0.1 }, b: { x: 0.5, y: 0.9 }, margen: 0.03, confirmar: 2 },
+      grupo: padre.id,
+      parte: { nombre: parte, yaw: normalizar(v.giro + k * 90) },
+    };
+  });
+}
+
+/** Filtro v360 de ffmpeg para una vista plana 640×360 mirando hacia `yaw`. */
+export function filtro360(v, yaw) {
+  const hfov = v.fov;
+  // Para 16:9 el campo vertical sale del horizontal: con 100° de ancho, unos 67° de alto.
+  const vfov = aGrados(2 * Math.atan(Math.tan(aRad(hfov) / 2) * 9 / 16));
+  // Ojo de pez: casi todos cubren 180°. Sin decirlo, ffmpeg supone otra cosa y
+  // la imagen sale recortada o con un círculo negro dentro.
+  const entrada = v.tipo === 'fisheye' ? 'fisheye:ih_fov=180:iv_fov=180' : 'equirect';
+  return `v360=input=${entrada}:output=flat:yaw=${yaw}:pitch=${v.inclinacion}` +
+         `:h_fov=${hfov}:v_fov=${vfov.toFixed(1)}:w=640:h=360`;
+}
+
 /** Oculta la contraseña de una URL RTSP para poder enseñarla o registrarla. */
 export function sinClave(url) {
   return String(url || '').replace(/\/\/([^:/@]+):[^@]*@/, '//$1:***@');
@@ -124,6 +178,24 @@ export function validar(cuerpo, existentes, editando = null, { rtspBase = 'rtsp:
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   };
 
+  // Cámara 360: se da de alta UNA vez y el sistema la reparte en 4 vistas.
+  // Solo al crear: cambiarlo después dejaría hijas huérfanas o a medias.
+  let vista360 = previa?.vista360 ?? null;
+  if (!previa && cuerpo.vista360) {
+    const v = cuerpo.vista360;
+    const tipo = v.tipo === 'fisheye' ? 'fisheye' : 'equirect';
+    const n = (x, def, min, max) => { const k = Number(x); return Number.isFinite(k) ? Math.min(max, Math.max(min, k)) : def; };
+    // Con las hijas el id gana un sufijo (-1…-4) y tiene que seguir cabiendo.
+    if (id.length > 28)
+      return { ok: false, error: 'En una cámara 360 el identificador puede tener hasta 28 caracteres.' };
+    vista360 = {
+      tipo,
+      giro: n(v.giro, 0, -180, 180),            // desde dónde empieza la primera vista
+      inclinacion: n(v.inclinacion, 0, -90, 90), // cámara de techo: mirar hacia abajo
+      fov: n(v.fov, 100, 60, 120),               // apertura de cada vista; 90 las deja justas, más solapa
+    };
+  }
+
   const base = {
     id,
     nombre,
@@ -139,6 +211,11 @@ export function validar(cuerpo, existentes, editando = null, { rtspBase = 'rtsp:
     linea: cuerpo.linea || { a: { x: 0.5, y: 0.1 }, b: { x: 0.5, y: 0.9 },
                              margen: 0.03, confirmar: 2 },
   };
+
+  // Las hijas de una 360 se editan como cualquier cámara, pero no pueden
+  // perder de qué grupo son ni hacia dónde miran.
+  if (previa?.grupo) { base.grupo = previa.grupo; base.parte = previa.parte; }
+  if (vista360) base.vista360 = vista360;
 
   if (origen === 'rtmp') {
     // La clave se conserva al editar: cambiarla corta a la cámara hasta que
@@ -318,6 +395,9 @@ export function publica(cam) {
   return {
     id: cam.id, nombre: cam.nombre, ubicacion: cam.ubicacion ?? null,
     origen: rtmp ? 'rtmp' : 'rtsp',
+    grupo: cam.grupo ?? null,
+    parte: cam.parte?.nombre ?? null,
+    vista360: cam.vista360 ? { tipo: cam.vista360.tipo, giro: cam.vista360.giro } : null,
     rtspVisible: rtmp ? null : sinClave(cam.rtspCamara || cam.rtsp),
     ancho: cam.ancho, alto: cam.alto, fps: cam.fps, umbral: cam.umbral,
     linea: cam.linea,

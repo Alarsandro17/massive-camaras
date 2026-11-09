@@ -559,6 +559,34 @@
       </label>
     </div>
 
+    <!-- Solo al dar de alta: una 360 se reparte en 4 cámaras y no se puede deshacer a medias. -->
+    <div id="bloque360">
+      <label style="display:flex;gap:8px;align-items:flex-start;color:var(--tinta);margin-top:0">
+        <input type="checkbox" id="cam360" style="width:auto;margin-top:3px">
+        <span>Es una cámara 360
+          <small>Se divide en 4 vistas planas (frente, derecha, atrás, izquierda).
+          Cada una cuenta como una cámara, con su propia línea de conteo.</small></span>
+      </label>
+      <div id="opciones360" class="oculto">
+        <div class="rejilla-campos">
+          <label>Tipo de imagen
+            <select id="cam360Tipo" style="width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--borde);background:var(--fondo);color:var(--tinta)">
+              <option value="equirect">Panorámica (alargada 2:1)</option>
+              <option value="fisheye">Ojo de pez (círculo)</option>
+            </select>
+          </label>
+          <label>Giro (°) <small>(opcional)</small>
+            <input id="cam360Giro" type="number" min="-180" max="180" value="0">
+          </label>
+          <label>Inclinación (°) <small>(techo: -90)</small>
+            <input id="cam360Incl" type="number" min="-90" max="90" value="0">
+          </label>
+        </div>
+        <small>El giro hace que la primera vista empiece en otro punto del círculo.
+          Si la cámara está en el techo mirando hacia abajo, pon la inclinación en -90.</small>
+      </div>
+    </div>
+
     <p class="nota" id="notaRtsp">
       La dirección RTSP lleva el usuario y la contraseña de la cámara.
       Se guarda <strong>solo en este aparato</strong>; no sube a la nube ni
@@ -659,6 +687,12 @@
     <div id="perOk" class="estado-rtmp llega oculto"></div>
     <div style="margin-top:16px">
       <button id="btnTomarCara" class="principal">Tomar cara y registrar</button>
+      <button id="btnFotoPersona" type="button" style="width:100%;margin-top:8px;padding:9px">Subir una foto en su lugar</button>
+      <input type="file" id="perArchivo" accept="image/*" class="oculto">
+      <small>La foto se usa un instante para sacar la huella y <strong>no se guarda</strong>.
+        Mejor de frente, con luz y con una sola persona. El sistema compara caras:
+        no comprueba quién es la persona, y una foto mostrada a la cámara también
+        puede reconocerse.</small>
     </div>
   </div>
 </div>
@@ -965,7 +999,10 @@ function pintarCamaras() {
         <div style="font-size:12px;color:var(--tinta-3)">
           ${esc(c.ubicacion || '')}${c.ubicacion ? ' · ' : ''}${c.personas ?? 0} ahora · ${c.fps ?? 0} fps
         </div>
-        ${cfgDe(c.id)?.origen === 'rtmp' ? `
+        ${cfgDe(c.id)?.grupo ? `
+        <div class="rtsp-fila">
+          <code title="Esta cámara es una de las 4 vistas de una cámara 360">Vista 360 · ${esc(cfgDe(c.id).parte || '')}</code>
+        </div>` : cfgDe(c.id)?.origen === 'rtmp' ? `
         <div class="rtsp-fila">
           <code title="La cámara envía por RTMP a este servidor">RTMP · ${esc(textoEntrada(cfgDe(c.id)))}</code>
           <button data-rtmp title="Servidor, puerto y dirección para escribir en la cámara">Datos de conexión</button>
@@ -1045,6 +1082,7 @@ function abrirFicha(id = null) {
     r.disabled = !!id;
   });
   $('#camRenovar').checked = false;
+  $('#cam360').checked = false;
   aplicarOrigen();
 
   $('#fichaError').classList.add('oculto');
@@ -1070,6 +1108,8 @@ function aplicarOrigen() {
   $('#notaRtsp').classList.toggle('oculto', rtmp);
   $('#bloqueRtsp').classList.toggle('oculto', rtmp);
   $('#notaRtmp').classList.toggle('oculto', !rtmp || !!editandoId);
+  $('#bloque360').classList.toggle('oculto', !!editandoId);
+  $('#opciones360').classList.toggle('oculto', !$('#cam360').checked);
   $('#bloqueRtmpEdit').classList.toggle('oculto', !(rtmp && editandoId));
   $('#btnGuardarCam').textContent = etiquetaGuardar();
 }
@@ -1129,6 +1169,11 @@ async function guardarCamara() {
     rtsp: $('#camRtsp').value.trim(),
     origen: origenActual(),
     regenerarClave: !!$('#camRenovar')?.checked,
+    ...(!editandoId && $('#cam360').checked ? { vista360: {
+      tipo: $('#cam360Tipo').value,
+      giro: +$('#cam360Giro').value || 0,
+      inclinacion: +$('#cam360Incl').value || 0,
+    } } : {}),
     ancho: +$('#camAncho').value, alto: +$('#camAlto').value,
     fps: +$('#camFps').value, umbral: +$('#camUmbral').value,
   };
@@ -1178,10 +1223,15 @@ async function quitarCamara(id) {
   const c = camaras.find(x => x.id === id);
   // Confirmación explícita y que diga qué se pierde y qué no: quitar una
   // cámara no borra su histórico, y eso tranquiliza al que duda.
+  const esVista = !!cfgDe(id)?.grupo;
   if (!confirm(
-    `¿Quitar "${c?.nombre || id}"?\n\n` +
-    'Dejará de analizarse y desaparecerá del panel.\n' +
-    'Los conteos que ya generó se conservan.')) return;
+    esVista
+      ? `"${c?.nombre || id}" es una de las 4 vistas de una cámara 360.\n\n` +
+        'Se quitará la cámara 360 completa, con sus 4 vistas.\n' +
+        'Los conteos que ya generaron se conservan.'
+      : `¿Quitar "${c?.nombre || id}"?\n\n` +
+        'Dejará de analizarse y desaparecerá del panel.\n' +
+        'Los conteos que ya generó se conservan.')) return;
 
   try {
     const r = await fetch(`${APARATO_BASE}/api/v1/config/camaras/${encodeURIComponent(id)}`,
@@ -1242,6 +1292,7 @@ $('#btnCerrarFicha')?.addEventListener('click', cerrarFicha);
 $('#btnGuardarCam')?.addEventListener('click', guardarCamara);
 $('#veloCam')?.addEventListener('click', e => { if (e.target.id === 'veloCam') cerrarFicha(); });
 document.querySelectorAll('input[name=camOrigen]').forEach(r => r.addEventListener('change', aplicarOrigen));
+$('#cam360')?.addEventListener('change', aplicarOrigen);
 
 /* ==========================================================================
    CÁMARAS QUE ENVÍAN (RTMP) · datos de conexión
@@ -1444,44 +1495,93 @@ function abrirPersona(id = null) {
 }
 const cerrarPersona = () => $('#veloPersona').classList.add('oculto');
 
-async function tomarCara() {
-  const b = $('#btnTomarCara');
-  const msg = $('#perMsg'), ok = $('#perOk');
-  const nombre = $('#perNombre').value.trim();
-  const camara = $('#perCamara').value;
-  msg.classList.add('oculto'); ok.classList.add('oculto');
-  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
+/** Nombre, id y rol del formulario, o null (y el motivo a la vista) si algo no vale. */
+function datosPersona() {
+  const msg = $('#perMsg');
+  msg.classList.add('oculto'); $('#perOk').classList.add('oculto');
+  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); return null; };
 
+  const nombre = $('#perNombre').value.trim();
   if (!nombre) return fallo('Falta el nombre.');
-  if (!camara) return fallo('No hay ninguna cámara con imagen.');
   const id = perId || slug(nombre);
   if (!id) return fallo('El nombre necesita letras o números.');
   // Mismo nombre = mismo id = las dos personas se mezclarían en una sola.
   if (!perId && personasReg.some(x => x.id === id))
     return fallo(`Ya hay alguien llamado «${nombre}». Usa «Añadir toma» en su fila, o distingue el nombre (por ejemplo con el apellido).`);
+  return { id, nombre, rol: $('#perRol').value.trim() };
+}
+
+/** Lo que se hace tras un alta buena: avisar, y dejar lista la siguiente toma. */
+async function personaRegistrada(p, nombre, id) {
+  const ok = $('#perOk');
+  ok.textContent = `Listo: ${p.nombre || nombre} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}. ` +
+    (perId ? 'Puedes añadir otra desde otro ángulo.' : 'Cierra, o pulsa de nuevo para otra toma.');
+  ok.classList.remove('oculto');
+  // La siguiente pulsación ya es otra toma de la misma persona.
+  perId = p.id || id;
+  $('#personaTitulo').textContent = `Añadir toma · ${p.nombre || nombre}`;
+  $('#perNombre').disabled = true; $('#perRol').disabled = true;
+  await cargarPersonas();
+}
+
+const sinConexion = () => location.protocol === 'https:'
+  ? 'No se puede registrar desde el panel publicado: las caras viven en el aparato.'
+  : 'No se pudo conectar con el aparato.';
+
+async function tomarCara() {
+  const b = $('#btnTomarCara'), msg = $('#perMsg');
+  const camara = $('#perCamara').value;
+  const dp = datosPersona();
+  if (!dp) return;
+  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
+  if (!camara) return fallo('No hay ninguna cámara con imagen.');
 
   b.disabled = true; b.textContent = 'Mirando…';
   try {
-    const rol = $('#perRol').value.trim();
     const r = await fetch(`${APARATO_BASE}/api/v1/personas`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ camara, id, nombre, ...(rol ? { rol } : {}) }) });
+      body: JSON.stringify({ camara, id: dp.id, nombre: dp.nombre, ...(dp.rol ? { rol: dp.rol } : {}) }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return fallo(d.error || `El aparato respondió ${r.status}.`);
-    const p = d.persona || {};
-    ok.textContent = `Listo: ${p.nombre || nombre} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}. ` +
-      (perId ? 'Puedes añadir otra desde otro ángulo.' : 'Cierra, o pulsa de nuevo para otra toma.');
-    ok.classList.remove('oculto');
-    // La siguiente pulsación ya es otra toma de la misma persona.
-    perId = p.id || id;
-    $('#personaTitulo').textContent = `Añadir toma · ${p.nombre || nombre}`;
-    $('#perNombre').disabled = true; $('#perRol').disabled = true;
-    await cargarPersonas();
-  } catch {
-    fallo(location.protocol === 'https:'
-      ? 'No se puede registrar desde el panel publicado: las caras viven en el aparato.'
-      : 'No se pudo conectar con el aparato.');
-  } finally { b.disabled = false; b.textContent = 'Tomar cara y registrar'; }
+    await personaRegistrada(d.persona || {}, dp.nombre, dp.id);
+  } catch { fallo(sinConexion()); }
+  finally { b.disabled = false; b.textContent = 'Tomar cara y registrar'; }
+}
+
+/**
+ * Reduce la foto antes de enviarla: una foto de celular pesa varios MB y la cara
+ * se detecta igual de bien a 1024 px. Pasar por un canvas también quita los
+ * metadatos (ubicación incluida) y deja siempre un JPEG.
+ */
+async function fotoReducida(archivo, lado = 1024) {
+  const bmp = await createImageBitmap(archivo);   // respeta la orientación EXIF en los navegadores actuales
+  const k = Math.min(1, lado / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return c.toDataURL('image/jpeg', 0.9);
+}
+
+async function subirFoto(archivo) {
+  const b = $('#btnFotoPersona'), msg = $('#perMsg');
+  const dp = datosPersona();
+  if (!dp || !archivo) return;
+  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
+
+  b.disabled = true; b.textContent = 'Leyendo la foto…';
+  try {
+    let imagen;
+    try { imagen = await fotoReducida(archivo); }
+    catch { return fallo('No se pudo abrir esa imagen. Prueba con una foto JPEG o PNG.'); }
+    const r = await fetch(`${APARATO_BASE}/api/v1/personas/foto`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: dp.id, nombre: dp.nombre, ...(dp.rol ? { rol: dp.rol } : {}), imagen }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return fallo(d.error || `El aparato respondió ${r.status}.`);
+    await personaRegistrada(d.persona || {}, dp.nombre, dp.id);
+  } catch { fallo(sinConexion()); }
+  finally { b.disabled = false; b.textContent = 'Subir una foto en su lugar'; $('#perArchivo').value = ''; }
 }
 
 async function quitarPersona(id) {
@@ -1545,6 +1645,8 @@ $('#btnRegistrar')?.addEventListener('click', () => abrirPersona(null));
 })();
 $('#btnCerrarPersona')?.addEventListener('click', cerrarPersona);
 $('#btnTomarCara')?.addEventListener('click', tomarCara);
+$('#btnFotoPersona')?.addEventListener('click', () => { if (datosPersona()) $('#perArchivo').click(); });
+$('#perArchivo')?.addEventListener('change', e => subirFoto(e.target.files?.[0]));
 $('#veloPersona')?.addEventListener('click', e => { if (e.target.id === 'veloPersona') cerrarPersona(); });
 cargarPersonas();
 

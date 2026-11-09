@@ -23,9 +23,10 @@ import { Nube } from './nube/nube.mjs';
 import { Transmision } from './nube/transmision.mjs';
 import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
+import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
-import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada } from './gestion.mjs';
+import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
 import { servidor as servidorRtmp, urlEntrada, hostValido, puertoValido } from './entrada-rtmp.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
@@ -59,12 +60,54 @@ const registro = cfgRostros.activo
 // Dónde ofrece MediaMTX su RTSP. De aquí lee el servicio cada cámara y de aquí
 // se alimenta la ruta pública de una cámara RTMP.
 const RTSP_BASE = (cfg.medios?.rtsp || 'rtsp://localhost:8554').replace(/\/$/, '');
+// Dónde recibe MediaMTX el RTMP. Las vistas de una cámara 360 se publican aquí
+// desde el propio aparato, así que es siempre la propia máquina.
+const RTMP_BASE = (cfg.medios?.rtmp || 'rtmp://127.0.0.1:1935').replace(/\/$/, '');
 const medios = new Medios({
   api: cfg.medios?.api || 'http://localhost:9997',
   usuario: cfg.medios?.usuario || 'backend',
   clave: cfg.medios?.clave || '',
   rtsp: RTSP_BASE,
 });
+
+// ---------------------------------------------------------------- cámara 360
+// Un ffmpeg por vista: lee la 360 de MediaMTX, la aplana con v360 y publica el
+// resultado en la ruta RTMP de la cámara hija. Si se cae, se reintenta solo.
+const giros = new Map();   // id de la hija -> { proc, parando }
+
+function pararGiro(id) {
+  const g = giros.get(id);
+  if (!g) return;
+  g.parando = true;
+  try { g.proc?.kill(); } catch {}
+  giros.delete(id);
+}
+
+function iniciarGiro(padre, hija) {
+  pararGiro(hija.id);
+  const g = { parando: false, proc: null };
+  giros.set(hija.id, g);
+  const lanzar = () => {
+    const ff = spawn(path.join(AQUI, 'ffmpeg.exe'), [
+      '-hide_banner', '-loglevel', 'error',
+      '-rtsp_transport', 'tcp', '-i', `${RTSP_BASE}/${padre.id}`,
+      '-an',
+      // 10 fps de salida: es lo que se VE en el panel; el análisis toma los
+      // suyos (5) de esta misma ruta.
+      '-vf', filtro360(padre.vista360, hija.parte.yaw) + ',fps=10',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
+      '-pix_fmt', 'yuv420p', '-g', '20', '-b:v', '700k',
+      '-f', 'flv', `${RTMP_BASE}/${rutaEntrada(hija)}`,
+    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    ff.stderr.on('data', d => { const t = String(d).trim(); if (t) log(hija.id, 'giro 360:', t.slice(0, 110)); });
+    ff.on('close', () => { if (!g.parando) setTimeout(() => { if (!g.parando) lanzar(); }, 5000); });
+    g.proc = ff;
+  };
+  lanzar();
+}
+
+/** Las hijas de una cámara 360, tal como están guardadas. */
+const hijasDe = id => (cfg.camaras || []).filter(x => x.grupo === id);
 
 /**
  * Detiene el bucle de una cámara y suelta todo lo suyo.
@@ -288,6 +331,15 @@ async function altaDesdeCamara(est, id, nombre, extra) {
   caras.sort((a, b) => b.caja.w * b.caja.h - a.caja.w * a.caja.h);
   const h = await rostros.huella(lb, caras[0]);
   return { ...registro.alta(id, nombre, h, extra), confianzaCara: caras[0].score };
+}
+
+/** Alta desde una foto subida: la foto se lee en memoria y se descarta, solo queda la huella. */
+async function altaDesdeFoto(id, nombre, imagen, extra) {
+  if (!rostros?.activo) throw new Error('reconocimiento facial desactivado');
+  const lb = await fotoALetterbox(decodificarImagen(imagen), path.join(AQUI, 'ffmpeg.exe'));
+  const cara = elegirCara(await rostros.detectar(lb));
+  const h = await rostros.huella(lb, cara);
+  return { ...registro.alta(id, nombre, h, extra), confianzaCara: cara.score };
 }
 
 // ---------------------------------------------------------------- cámara
@@ -690,6 +742,8 @@ http.createServer(async (req, res) => {
     const v = validar(cuerpo, cfg.camaras || [], null, { rtspBase: RTSP_BASE });
     if (!v.ok) return json(res, { error: v.error }, 400);
     const esRtmp = v.cam.origen === 'rtmp';
+    const es360 = !!v.cam.vista360;
+    const hijas = es360 ? hijas360(v.cam, RTSP_BASE) : [];
 
     try {
       // Primero MediaMTX: si la cámara no responde o la clave está mal,
@@ -709,12 +763,24 @@ http.createServer(async (req, res) => {
         est = await medios.estado(v.cam.id);
       }
 
+      for (const h of hijas) await medios.declarar(h);
+
       respaldar(RUTA_CFG);
-      cfg.camaras = [...(cfg.camaras || []), v.cam];
+      cfg.camaras = [...(cfg.camaras || []), v.cam, ...hijas];
       guardarConfig(RUTA_CFG, cfg);
 
-      arrancarCamara(v.cam);
-      nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      if (es360) {
+        // La madre solo recibe: lo que se analiza y se ve son las 4 vistas.
+        for (const h of hijas) {
+          arrancarCamara(h);
+          nube.registrar(h.id, h.nombre, h.ubicacion);
+          iniciarGiro(v.cam, h);
+        }
+        log(`cámara 360 ${v.cam.id}: 4 vistas (${v.cam.vista360.tipo}, giro ${v.cam.vista360.giro}°)`);
+      } else {
+        arrancarCamara(v.cam);
+        nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      }
       emitir({ tipo: 'camara_anadida', camara: v.cam.id, nombre: v.cam.nombre });
       log(`cámara ${v.cam.id} añadida · ${esRtmp
         ? 'RTMP, espera a que la cámara envíe'
@@ -722,12 +788,14 @@ http.createServer(async (req, res) => {
 
       return json(res, {
         ok: true, camara: publica(v.cam), enLinea: est.enLinea,
+        ...(es360 ? { hijas: hijas.map(publica) } : {}),
         ...(esRtmp ? { entrada: await datosEntrada(v.cam) } : {}),
         aviso: (esRtmp || est.enLinea) ? null
           : 'La cámara quedó guardada pero todavía no llega imagen. Revisa la dirección, el usuario y la contraseña.',
       }, 201);
     } catch (e) {
       try { await medios.quitar(v.cam); } catch {}   // no dejar basura
+      for (const h of hijas) { try { await medios.quitar(h); } catch {} }
       return json(res, { error: e.message }, 502);
     }
   }
@@ -797,8 +865,15 @@ http.createServer(async (req, res) => {
       guardarConfig(RUTA_CFG, cfg);
 
       pararCamara(id);
-      arrancarCamara(v.cam);
-      nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      if (v.cam.vista360) { /* la madre no se analiza */ }
+      else {
+        arrancarCamara(v.cam);
+        nube.registrar(v.cam.id, v.cam.nombre, v.cam.ubicacion);
+      }
+      if (v.cam.grupo) {
+        const padre = cfg.camaras.find(x => x.id === v.cam.grupo);
+        if (padre) iniciarGiro(padre, v.cam);
+      }
       emitir({ tipo: 'camara_editada', camara: id, nombre: v.cam.nombre });
       if (claveNueva) log(`cámara ${id}: clave de entrada RTMP renovada`);
       return json(res, { ok: true, camara: publica(v.cam),
@@ -820,6 +895,28 @@ http.createServer(async (req, res) => {
       emitir({ tipo: 'camara_borrada', camara: id, nombre: id, huerfana: true });
       log(`cámara ${id} borrada solo de la nube (no estaba en este aparato)`);
       return json(res, { ok: true, huerfana: true });
+    }
+
+    // Una 360 son una madre y cuatro hijas que no tienen sentido por separado:
+    // quitar una vista dejaría las otras sin su cámara. Se quitan todas.
+    const objetivo = cfg.camaras[i];
+    const raiz = objetivo.grupo || objetivo.id;
+    const grupo = cfg.camaras.filter(x => x.id === raiz || x.grupo === raiz);
+    if (grupo.length > 1) {
+      for (const g of grupo) {
+        pararGiro(g.id); pararCamara(g.id);
+        try { await medios.quitar(g); } catch (e) { log('MediaMTX:', e.message); }
+      }
+      respaldar(RUTA_CFG);
+      const ids = new Set(grupo.map(g => g.id));
+      cfg.camaras = cfg.camaras.filter(x => !ids.has(x.id));
+      guardarConfig(RUTA_CFG, cfg);
+      for (const g of grupo) {
+        nube.borrarCamara?.(g.id);
+        emitir({ tipo: 'camara_borrada', camara: g.id, nombre: g.nombre });
+      }
+      log(`cámara 360 ${raiz} dada de baja (${grupo.length} cámaras)`);
+      return json(res, { ok: true, quitadas: [...ids] });
     }
 
     pararCamara(id);
@@ -903,6 +1000,19 @@ http.createServer(async (req, res) => {
       } catch (e) { json(res, { error: e.message }, 400); }
     });
     return;
+  }
+
+  // Alta con foto subida. La imagen llega en base64 dentro del JSON (el panel la
+  // reduce antes de enviarla), se usa y se descarta.
+  if (ruta === '/api/v1/personas/foto' && req.method === 'POST') {
+    try {
+      const { id, nombre, rol, imagen } = JSON.parse(await leerCuerpo(req, 8e6));
+      if (!id || !nombre) return json(res, { error: 'faltan id y nombre' }, 400);
+      const p = await altaDesdeFoto(id, nombre, imagen, rol ? { rol } : {});
+      emitir({ tipo: 'persona_registrada', persona: id, personaNombre: nombre, origen: 'foto' });
+      log(`persona ${id} registrada con foto (${p.tomas} toma${p.tomas === 1 ? '' : 's'})`);
+      return json(res, { ok: true, persona: p });
+    } catch (e) { return json(res, { error: e.message }, 400); }
   }
 
   const mp = ruta.match(/^\/api\/v1\/personas\/([^/]+)$/);
@@ -1053,7 +1163,10 @@ http.createServer(async (req, res) => {
     catch (e) { log(`no se pudo declarar ${c.id} en MediaMTX: ${e.message}`); }
   }
 
-  for (const c of cfg.camaras) arrancarCamara(c);
+  // La madre de una 360 solo recibe: se analizan y se ven sus cuatro vistas.
+  for (const c of cfg.camaras.filter(x => !x.vista360)) arrancarCamara(c);
+  for (const padre of cfg.camaras.filter(x => x.vista360))
+    for (const h of hijasDe(padre.id)) iniciarGiro(padre, h);
 
   // ------------------------------------------------------------- nube
   if (!nube.activa) {
@@ -1062,7 +1175,7 @@ http.createServer(async (req, res) => {
   }
   log('nube activa → ' + nube.url);
 
-  for (const c of cfg.camaras) await nube.registrar(c.id, c.nombre, c.ubicacion);
+  for (const c of cfg.camaras.filter(x => !x.vista360)) await nube.registrar(c.id, c.nombre, c.ubicacion);
 
   // Dónde se ve cada cámara. Lo publica el aparato, no lo adivina el panel:
   // el id en la base ('lobby') y la ruta en el servidor de medios
@@ -1070,7 +1183,7 @@ http.createServer(async (req, res) => {
   // conoce las dos. Si no hay servidor de medios configurado, queda en null
   // y el panel simplemente no ofrece ver en vivo.
   if (cfg.mediosBase) {
-    for (const c of cfg.camaras) {
+    for (const c of cfg.camaras.filter(x => !x.vista360)) {
       const ruta = (c.rtsp.match(/\/([^/?]+)(?:\?|$)/) || [])[1];
       if (!ruta) continue;
       await nube.estadoVideo(c.id, 'emitiendo', `${cfg.mediosBase.replace(/\/$/, '')}/${ruta}`);
@@ -1108,5 +1221,5 @@ http.createServer(async (req, res) => {
 });
 
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => {
-  log('cerrando…'); video.pararTodo(); process.exit(0);
+  log('cerrando…'); for (const id of [...giros.keys()]) pararGiro(id); video.pararTodo(); process.exit(0);
 });
