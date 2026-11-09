@@ -116,6 +116,29 @@
 
   main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 60px; }
 
+  /* ------------------------------------------------- sub-navegación */
+  /* Barra fija bajo la cabecera: una sola página muy larga se recorre mejor
+     con un índice. No esconde secciones —el vídeo y los recuadros siguen
+     pintándose— solo lleva a cada una y marca en cuál estás. */
+  #subnav {
+    position: sticky; top: var(--cab, 54px); z-index: 9;
+    display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    padding: 8px 20px; background: var(--superficie);
+    border-bottom: 1px solid var(--borde);
+  }
+  #subnav::-webkit-scrollbar { display: none; }
+  #subnav a {
+    flex: none; font-size: 13px; color: var(--tinta-2); text-decoration: none;
+    padding: 5px 12px; border-radius: 999px; border: 1px solid transparent;
+  }
+  #subnav a:hover { border-color: var(--borde); color: var(--tinta); }
+  #subnav a.activo {
+    color: var(--tinta); font-weight: 600;
+    background: color-mix(in srgb, var(--serie-1) 12%, transparent);
+    border-color: color-mix(in srgb, var(--serie-1) 35%, transparent);
+  }
+  main > [id] { scroll-margin-top: calc(var(--cab, 54px) + 56px); }
+
   /* ------------------------------------------------------------ tarjetas */
   .rejilla { display: grid; gap: 14px; }
   .cifras {
@@ -408,8 +431,18 @@
     <button id="btnSalir">Salir</button>
   </header>
 
+  <nav id="subnav" aria-label="Secciones del panel">
+    <a href="#secResumen">Resumen</a>
+    <a href="#tarjetaVivo">En vivo</a>
+    <a href="#secFlujo">Flujo</a>
+    <a href="#secCamaras">Cámaras</a>
+    <a href="#tarjetaPersonas">Personas</a>
+    <a href="#tarjetaMomentos">Momentos</a>
+    <a href="#tarjetaClips">Clips</a>
+  </nav>
+
   <main>
-    <div class="rejilla cifras">
+    <div class="rejilla cifras" id="secResumen">
       <div class="tarjeta">
         <div class="etiqueta">Viendo ahora <span class="latido" title="dato en vivo del aparato"></span></div>
         <div class="numero" id="vivoTotal">—</div>
@@ -446,7 +479,7 @@
       <div class="mural" id="mural"><div class="vacio">—</div></div>
     </div>
 
-    <div class="tarjeta panel-graf">
+    <div class="tarjeta panel-graf" id="secFlujo">
       <div class="titulo-fila">
         <h2>Flujo por hora · hoy</h2>
         <div class="leyenda">
@@ -457,7 +490,7 @@
       <div id="contGrafico"></div>
     </div>
 
-    <div class="rejilla dos">
+    <div class="rejilla dos" id="secCamaras">
       <div class="tarjeta">
         <h2 style="margin-bottom:12px">Actividad en vivo</h2>
         <div class="flujo" id="flujo"><div class="vacio">Esperando eventos…</div></div>
@@ -470,6 +503,16 @@
         </div>
         <div id="listaCamaras"><div class="vacio">—</div></div>
       </div>
+    </div>
+
+    <div class="tarjeta" id="tarjetaPersonas" style="margin-top:18px">
+      <div class="titulo-fila">
+        <h2>Personas registradas</h2>
+        <span class="crece"></span>
+        <span id="personasNota" style="font-size:13px;color:var(--tinta-3)"></span>
+        <button id="btnRegistrar" class="chico">Registrar</button>
+      </div>
+      <div id="listaPersonas"><div class="vacio">—</div></div>
     </div>
 
     <div class="tarjeta" id="tarjetaMomentos" style="margin-top:18px">
@@ -585,6 +628,37 @@
 
     <div style="display:flex;gap:8px;margin-top:16px">
       <button id="btnGuardarCam" class="principal crece">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================== REGISTRAR UNA PERSONA (cara) -->
+<div id="veloPersona" class="velo oculto">
+  <div class="caja ficha" style="max-width:480px">
+    <div class="titulo-fila" style="margin-bottom:4px">
+      <h2 id="personaTitulo">Registrar persona</h2>
+      <span class="crece"></span>
+      <button id="btnCerrarPersona" class="chico">Cerrar</button>
+    </div>
+    <p class="nota">
+      La persona se pone <strong>de frente a la cámara</strong>, a uno o dos
+      metros y con buena luz, y se pulsa el botón. Se guarda una huella
+      numérica de la cara, <strong>no la foto</strong>, y solo en este aparato.
+      Repite desde otro ángulo con «Añadir toma» para que acierte más.
+    </p>
+    <label>Cámara
+      <select id="perCamara" style="width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--borde);background:var(--fondo);color:var(--tinta)"></select>
+    </label>
+    <label>Nombre
+      <input id="perNombre" placeholder="María Pérez" autocomplete="off">
+    </label>
+    <label>Rol <small>(opcional)</small>
+      <input id="perRol" placeholder="Recepción" autocomplete="off">
+    </label>
+    <div id="perMsg" class="aviso-error oculto"></div>
+    <div id="perOk" class="estado-rtmp llega oculto"></div>
+    <div style="margin-top:16px">
+      <button id="btnTomarCara" class="principal">Tomar cara y registrar</button>
     </div>
   </div>
 </div>
@@ -1300,6 +1374,181 @@ $('#btnCopiarNetsh')?.addEventListener('click', e => copiar($('#rtmpNetsh').text
 $('#btnVerRtmp')?.addEventListener('click', () => { const id = editandoId; if (id) { cerrarFicha(); abrirDatosRtmp(id); } });
 
 /* ==========================================================================
+   PERSONAS REGISTRADAS · alta de caras desde la cámara
+
+   El aparato guarda una huella numérica de la cara, nunca la imagen, y solo
+   la usa al identificar a quien cruza la línea de conteo. Repetir el alta con
+   el mismo id añade una «toma»: más ángulos y luces, más acierto.
+
+   Esto habla con el APARATO, igual que las cámaras: la huella no sube a la nube.
+   ========================================================================== */
+let personasReg = [];
+let perId = null;          // id al que se añade una toma; null = persona nueva
+
+const slug = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
+async function cargarPersonas() {
+  if (DEMO) return;
+  const lista = $('#listaPersonas');
+  if (!lista) return;
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/personas`, { cache: 'no-store' });
+    const d = r.ok ? await r.json() : null;
+    if (!d) throw new Error();
+    personasReg = d.personas || [];
+    $('#personasNota').textContent = d.activo === false ? 'reconocimiento desactivado' : '';
+    $('#btnRegistrar').disabled = d.activo === false;
+  } catch {
+    personasReg = [];
+    lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>';
+    return;
+  }
+  if (!personasReg.length) { lista.innerHTML = '<div class="vacio">Nadie registrado todavía.</div>'; return; }
+  lista.innerHTML = personasReg.map(p => `
+    <div class="ev" data-per="${esc(p.id)}">
+      <div style="flex:1">
+        <div style="font-weight:600">${esc(p.nombre)}</div>
+        <div style="font-size:12px;color:var(--tinta-3)">${esc(p.rol || 'sin rol')} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}</div>
+      </div>
+      <div class="acciones-cam">
+        <button data-toma>Añadir toma</button>
+        <button data-quitar>Quitar</button>
+      </div>
+    </div>`).join('');
+  lista.querySelectorAll('[data-per]').forEach(f => {
+    const id = f.dataset.per;
+    f.querySelector('[data-toma]').addEventListener('click', () => abrirPersona(id));
+    f.querySelector('[data-quitar]').addEventListener('click', () => quitarPersona(id));
+  });
+}
+
+function abrirPersona(id = null) {
+  if (DEMO) return alert('Estás en modo demostración.');
+  const p = personasReg.find(x => x.id === id);
+  perId = p ? p.id : null;
+  $('#personaTitulo').textContent = p ? `Añadir toma · ${p.nombre}` : 'Registrar persona';
+  $('#perNombre').value = p?.nombre ?? '';
+  $('#perNombre').disabled = !!p;
+  $('#perRol').value = p?.rol ?? '';
+  $('#perRol').disabled = !!p;
+  // Solo las cámaras que están analizando: sin imagen no hay cara que tomar.
+  const activas = configCamaras.filter(c => c.analizando);
+  $('#perCamara').innerHTML = (activas.length ? activas : configCamaras)
+    .map(c => `<option value="${esc(c.id)}">${esc(c.nombre)}${c.analizando ? '' : ' (sin imagen)'}</option>`).join('')
+    || '<option value="">No hay cámaras</option>';
+  $('#perMsg').classList.add('oculto');
+  $('#perOk').classList.add('oculto');
+  $('#veloPersona').classList.remove('oculto');
+  setTimeout(() => $(p ? '#btnTomarCara' : '#perNombre').focus(), 50);
+}
+const cerrarPersona = () => $('#veloPersona').classList.add('oculto');
+
+async function tomarCara() {
+  const b = $('#btnTomarCara');
+  const msg = $('#perMsg'), ok = $('#perOk');
+  const nombre = $('#perNombre').value.trim();
+  const camara = $('#perCamara').value;
+  msg.classList.add('oculto'); ok.classList.add('oculto');
+  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
+
+  if (!nombre) return fallo('Falta el nombre.');
+  if (!camara) return fallo('No hay ninguna cámara con imagen.');
+  const id = perId || slug(nombre);
+  if (!id) return fallo('El nombre necesita letras o números.');
+  // Mismo nombre = mismo id = las dos personas se mezclarían en una sola.
+  if (!perId && personasReg.some(x => x.id === id))
+    return fallo(`Ya hay alguien llamado «${nombre}». Usa «Añadir toma» en su fila, o distingue el nombre (por ejemplo con el apellido).`);
+
+  b.disabled = true; b.textContent = 'Mirando…';
+  try {
+    const rol = $('#perRol').value.trim();
+    const r = await fetch(`${APARATO_BASE}/api/v1/personas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ camara, id, nombre, ...(rol ? { rol } : {}) }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return fallo(d.error || `El aparato respondió ${r.status}.`);
+    const p = d.persona || {};
+    ok.textContent = `Listo: ${p.nombre || nombre} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}. ` +
+      (perId ? 'Puedes añadir otra desde otro ángulo.' : 'Cierra, o pulsa de nuevo para otra toma.');
+    ok.classList.remove('oculto');
+    // La siguiente pulsación ya es otra toma de la misma persona.
+    perId = p.id || id;
+    $('#personaTitulo').textContent = `Añadir toma · ${p.nombre || nombre}`;
+    $('#perNombre').disabled = true; $('#perRol').disabled = true;
+    await cargarPersonas();
+  } catch {
+    fallo(location.protocol === 'https:'
+      ? 'No se puede registrar desde el panel publicado: las caras viven en el aparato.'
+      : 'No se pudo conectar con el aparato.');
+  } finally { b.disabled = false; b.textContent = 'Tomar cara y registrar'; }
+}
+
+async function quitarPersona(id) {
+  const p = personasReg.find(x => x.id === id);
+  if (!confirm(`¿Quitar a «${p?.nombre || id}»?\n\nSe borra su huella y dejará de ser reconocida.\nLos conteos que ya generó se conservan.`)) return;
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/personas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  cargarPersonas();
+}
+
+$('#btnRegistrar')?.addEventListener('click', () => abrirPersona(null));
+
+/* Sub-navegación: la altura de la cabecera cambia con el tema y el ancho, así
+   que se mide en vez de suponerla; y la sección actual se marca con un
+   observador, que no cuesta nada mientras no se hace scroll. */
+(function subnavegacion() {
+  const nav = $('#subnav'), cab = document.querySelector('header');
+  if (!nav || !cab) return;
+  const medir = () => document.documentElement.style.setProperty('--cab', cab.offsetHeight + 'px');
+  medir(); addEventListener('resize', medir);
+  new ResizeObserver(medir).observe(cab);
+
+  const enlaces = [...nav.querySelectorAll('a')];
+  const marcar = id => enlaces.forEach(a => a.classList.toggle('activo', a.getAttribute('href') === '#' + id));
+  const secciones = enlaces.map(x => document.querySelector(x.getAttribute('href'))).filter(Boolean);
+  // La activa es la ÚLTIMA sección cuyo borde superior ya pasó por debajo de
+  // la barra. Un observador de intersección marcaba la anterior mientras
+  // todavía asomaba por arriba.
+  let pendiente = false;
+  // La sección que se acaba de pulsar manda hasta que la persona vuelva a
+  // mover la página. Al final de la página varias secciones caben a la vez y
+  // ninguna sube hasta la barra: sin esto, pulsar «Personas» marcaba «Clips».
+  let fijada = null;
+  const soltar = () => { fijada = null; };
+  for (const ev of ['wheel', 'touchstart', 'keydown']) addEventListener(ev, soltar, { passive: true });
+  const actualizar = () => {
+    pendiente = false;
+    if (fijada) { marcar(fijada); return; }
+    const linea = cab.offsetHeight + nav.offsetHeight + 24;
+    let actual = secciones[0];
+    for (const s of secciones) if (s.getBoundingClientRect().top <= linea) actual = s;
+    // Al final de la página la última sección puede no llegar a subir hasta
+    // la barra: se da por activa para que no quede inalcanzable.
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) actual = secciones[secciones.length - 1];
+    marcar(actual.id);
+  };
+  addEventListener('scroll', () => { if (!pendiente) { pendiente = true; setTimeout(actualizar, 60); } }, { passive: true });
+  actualizar();
+
+  // Con scroll suave y sin cambiar la dirección: un enlace #ancla en un panel
+  // con inicio de sesión recargaría el estado de la vista.
+  nav.addEventListener('click', e => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault();
+    fijada = a.getAttribute('href').slice(1);
+    marcar(fijada);
+    document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+})();
+$('#btnCerrarPersona')?.addEventListener('click', cerrarPersona);
+$('#btnTomarCara')?.addEventListener('click', tomarCara);
+$('#veloPersona')?.addEventListener('click', e => { if (e.target.id === 'veloPersona') cerrarPersona(); });
+cargarPersonas();
+
+/* ==========================================================================
    VÍDEO EN VIVO · mural de cámaras y visor ampliado
 
    Dos superficies para lo mismo: un mural con todas las cámaras a la vez,
@@ -1538,9 +1787,11 @@ function pintarUna(s, mostrar) {
   // ayuda a ver qué está mirando el modelo — pero son candidatas, no
   // personas. Contarlas daba «4 personas» con la sala vacía.
   const firmes = cajas.filter(c => c.firme).length;
-  const flojas = cajas.length - firmes;
-  contarEn(s, (firmes === 1 ? '1 persona' : `${firmes} personas`)
-             + (flojas ? ` · ${flojas} dudosa${flojas > 1 ? 's' : ''}` : ''));
+  // Las dudosas ya no se dibujan ni se nombran: el recuadro punteado sobre
+  // una bolsa o un montón de ropa se leía como un falso positivo aunque no
+  // contaba. Siguen existiendo en el rastreador, que las necesita para no
+  // perder a quien pasa tras un obstáculo; solo dejan de verse.
+  contarEn(s, firmes === 1 ? '1 persona' : `${firmes} personas`);
 
   // En el mural las tejas son pequeñas: líneas más finas y sin etiqueta,
   // que a ese tamaño solo tapa a la persona.
@@ -1550,6 +1801,7 @@ function pintarUna(s, mostrar) {
   g.textBaseline = 'top';
 
   for (const c of cajas) {
+    if (!c.firme) continue;      // las dudosas no se dibujan
     const x = (c.x + (c.vx || 0) * avance) * W;
     const y = (c.y + (c.vy || 0) * avance) * H;
     const w = c.w * W, h = c.h * H;

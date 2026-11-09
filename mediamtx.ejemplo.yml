@@ -77,7 +77,7 @@ authInternalUsers:
   - user: any
     permissions:
       - action: publish
-        path: "~^ent-[0-9a-f]{16}$"
+        path: "~^live/ent-[0-9a-f]{16}$"
 
   # Una entrada por cámara. La clave va en la URL de publicación.
   # Estos usuarios son de la red local (relevo del aparato, pruebas): llevan

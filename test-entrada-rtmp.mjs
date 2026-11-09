@@ -148,7 +148,7 @@ authInternalUsers:
   - user: any
     permissions:
       - action: publish
-        path: "~^ent-[0-9a-f]{16}$"
+        path: "~^live/ent-[0-9a-f]{16}$"
 paths:
 `);
 
@@ -202,7 +202,7 @@ paths:
     ok(pub, 'la ruta pública (la que lee el servicio y el panel) tiene imagen');
 
     // Publicar donde no se debe
-    const noDeclarada = publicar('ent-0000000000000000');
+    const noDeclarada = publicar('live/ent-0000000000000000');
     await hasta(() => noDeclarada.salio, 6000);
     ok(noDeclarada.salio && noDeclarada.codigo !== 0, 'una ruta ent- que no se declaró por API se rechaza');
     const enPublica = publicar(cam.id);

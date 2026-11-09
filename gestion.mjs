@@ -40,7 +40,7 @@ import crypto from 'node:crypto';
 //
 // Una cámara RTMP son DOS rutas en MediaMTX, no una:
 //
-//   ent-<clave>   donde PUBLICA la cámara. Su nombre es el secreto: quien lo
+//   live/ent-<clave>   donde PUBLICA la cámara. Su nombre es el secreto: quien lo
 //                 conoce puede enviar vídeo, así que es largo y aleatorio.
 //   <id>          la de siempre, la que leen el servicio y el panel. Se alimenta
 //                 de la anterior por RTSP local.
@@ -68,7 +68,12 @@ const LARGO_CLAVE_ENTRADA = 8;     // bytes → 16 caracteres hexadecimales (64 
 export const nuevaClaveEntrada = () => crypto.randomBytes(LARGO_CLAVE_ENTRADA).toString('hex');
 
 /** Nombre de la ruta donde publica la cámara. Es el secreto: no se registra ni se manda a la nube. */
-export const rutaEntrada = cam => `ent-${cam.claveEntrada}`;
+// Dos tramos, app/stream: es lo que esperan Larix, OBS y casi todas las cámaras.
+// Con un solo tramo (rtmp://host/ent-…) rechazan la dirección por «sin app ni stream».
+export const rutaEntrada = cam => `live/ent-${cam.claveEntrada}`;
+
+// Los nombres de ruta llevan «/»: se codifica cada tramo, no el nombre entero.
+const enc = nombre => String(nombre).split("/").map(encodeURIComponent).join("/");
 
 /** Oculta la contraseña de una URL RTSP para poder enseñarla o registrarla. */
 export function sinClave(url) {
@@ -196,9 +201,9 @@ export class Medios {
   /** Crea o reemplaza una ruta. Idempotente a propósito: reintentar no rompe. */
   async _ruta(nombre, conf) {
     const r = await this._peticion(
-      'POST', `/v3/config/paths/add/${encodeURIComponent(nombre)}`, conf, [400, 409]);
+      'POST', `/v3/config/paths/add/${enc(nombre)}`, conf, [400, 409]);
     if (r.status === 400 || r.status === 409)   // ya existía: la actualizamos
-      await this._peticion('PATCH', `/v3/config/paths/patch/${encodeURIComponent(nombre)}`, conf);
+      await this._peticion('PATCH', `/v3/config/paths/patch/${enc(nombre)}`, conf);
   }
 
   async declarar(cam) {
@@ -228,7 +233,7 @@ export class Medios {
 
   /** Borra una ruta suelta. Al borrar la de entrada se corta a quien esté publicando. */
   async quitarRuta(nombre) {
-    await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(nombre)}`);
+    await this._peticion('DELETE', `/v3/config/paths/delete/${enc(nombre)}`);
   }
 
   /**
@@ -241,7 +246,7 @@ export class Medios {
    */
   async estadoEntrada(cam) {
     try {
-      const r = await this._peticion('GET', `/v3/paths/get/${encodeURIComponent(rutaEntrada(cam))}`);
+      const r = await this._peticion('GET', `/v3/paths/get/${enc(rutaEntrada(cam))}`);
       if (r.status === 404) return { existe: false, publicando: false };
       const d = await r.json();
       const publicando = !!d.ready && d.source?.type === 'rtmpConn';
