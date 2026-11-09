@@ -225,7 +225,7 @@ function emitirPistas(camaraId, ancho, alto, pistas, identidades, umbral) {
     // cuáles son firmes: verlas flojas ayuda a entender qué está mirando el
     // modelo, contarlas sería mentir. Sin esta marca el panel decía «4
     // personas» con la sala vacía.
-    firme: p.score >= umbral,
+    firme: p.score >= umbral && !p.objeto,
     nombre: identidades?.get(p.id) || null,
   }));
 
@@ -346,7 +346,14 @@ async function altaDesdeFoto(id, nombre, imagen, extra) {
 function arrancarCamara(c) {
   const est = {
     cfg: c,
-    tracker: new Tracker({ alto: c.umbral ?? 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2 }),
+    tracker: new Tracker({
+      alto: c.umbral ?? 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2,
+      // Objetos quietos con silueta de persona (ropa, mochilas). Se apaga con
+      // filtroQuietos:{activo:false} en la config.
+      filtroQuietos: cfg.filtroQuietos?.activo ?? true,
+      segQuieto: cfg.filtroQuietos?.seg ?? 3,
+      scoreQuieto: cfg.filtroQuietos?.scoreMin ?? 0.6,
+    }),
     linea: new LineaConteo(c.linea?.a, c.linea?.b, c.linea?.margen,
                            c.linea?.porCaja, c.linea?.confirmar, c.umbral ?? 0.5),
     estado: 'conectando',
@@ -427,8 +434,10 @@ function arrancarCamara(c) {
           // conserva otras más flojas para no perder a quien pasa tras un
           // obstáculo, pero esas no son gente: ni se cuentan, ni disparan
           // una grabación.
-          const firmes = pistas.filter(p => p.score >= (c.umbral ?? 0.5));
-          const cruces = est.linea.revisar(pistas, c.ancho || 640, c.alto || 360);
+          // Firme = confianza suficiente Y no es un objeto quieto. Los objetos ni
+          // se cuentan, ni disparan un clip, ni pueden dar un cruce.
+          const firmes = pistas.filter(p => p.score >= (c.umbral ?? 0.5) && !p.objeto);
+          const cruces = est.linea.revisar(pistas.filter(p => !p.objeto), c.ancho || 640, c.alto || 360);
 
           est.ms = Math.round(ms);
           est.fps = dt > 0 ? +(1 / dt).toFixed(1) : 0;

@@ -86,6 +86,13 @@ export class Tracker {
    * @param {number} op.parecidoMin  parecido de ropa para dar dos vistas por la
    *   misma persona (def. 0.55). Subirlo = menos confusiones entre gente
    *   distinta, pero más ids partidos; bajarlo, al revés.
+   * @param {boolean} op.filtroQuietos  marcar como OBJETO a lo que no se mueve y
+   *   nunca da confianza de persona (def. true). Ver _esObjeto.
+   * @param {number} op.segQuieto  segundos de vida antes de poder dar a una pista
+   *   por quieta (def. 3).
+   * @param {number} op.scoreQuieto  confianza media por debajo de la cual una pista
+   *   QUIETA se da por objeto (def. 0.6). Una persona sentada o parada puntúa
+   *   por encima; una bolsa o un montón de ropa, no.
    * @param {number} op.segMemoria   cuánto se recuerda a una pista perdida para
    *   poder resucitarla (def. 8 s). Es la ventana en la que alguien puede
    *   quedar tapado y volver siendo el mismo.
@@ -98,6 +105,10 @@ export class Tracker {
     this.minAciertos = op.minAciertos ?? 2;
     this.parecidoMin = op.parecidoMin ?? 0.55;
     this.segMemoria = op.segMemoria ?? 8;
+    this.filtroQuietos = op.filtroQuietos ?? true;
+    this.segQuieto = op.segQuieto ?? 3;
+    this.scoreQuieto = op.scoreQuieto ?? 0.6;
+    this.objetos = 0;         // cuántas pistas se están dando por objeto ahora
     this.pistas = [];
     this.memoria = [];        // pistas retiradas que aún podrían volver
     this.resucitadas = 0;     // cuántas veces evitamos inventar una persona
@@ -116,6 +127,7 @@ export class Tracker {
     for (const p of this.pistas) {
       p.caja = { ...p.caja, x: p.caja.x + p.vx * dt, y: p.caja.y + p.vy * dt };
       p.sinVer += dt;
+      p.edad = (p.edad ?? 0) + dt;
     }
 
     const altas = dets.filter(d => d.score >= this.alto);
@@ -195,6 +207,9 @@ export class Tracker {
         aciertos: 1,
         sinVer: 0,
         nacido: 0,
+        edad: 0,
+        scoreMed: d.score,
+        objeto: false,
         estela: [centro(d.caja)],
         ropa: d.ropa ? Float32Array.from(d.ropa) : null,
         confirmada: this.minAciertos <= 1,
@@ -213,7 +228,48 @@ export class Tracker {
     for (const m of this.memoria) m.enMemoria += dt;
     this.memoria = this.memoria.filter(m => m.enMemoria <= this.segMemoria);
 
-    return this.pistas.filter(p => p.confirmada && p.sinVer < 0.5);
+    const salida = this.pistas.filter(p => p.confirmada && p.sinVer < 0.5);
+    this.objetos = 0;
+    for (const p of salida) { p.objeto = this._esObjeto(p); if (p.objeto) this.objetos++; }
+    return salida;
+  }
+
+  /**
+   * ¿Esta pista es un objeto y no una persona?
+   *
+   * POR QUÉ. El detector de personas se equivoca con cosas que tienen silueta de
+   * cuerpo: un montón de ropa, una mochila, un abrigo colgado. Esas detecciones
+   * puntúan entre 0,2 y 0,5 y de vez en cuando rozan el umbral, y entonces el
+   * rastreador las abre como pista. Medido con la cámara de un celular: dos
+   * «dudosas» fijas sobre la ropa del piso, durante todo el rato.
+   *
+   * Lo que las delata no es una cosa sola, son dos juntas:
+   *  - NO SE MUEVEN: la caja se queda en el mismo sitio. Una persona, aunque esté
+   *    parada, se balancea, gira o cambia de caja; pero una persona quieta SÍ
+   *    existe (alguien sentado frente a una pantalla), así que esto solo no basta.
+   *  - NUNCA CONVENCEN: su confianza media es baja. Una persona sentada o parada
+   *    puntúa alto de forma sostenida.
+   *
+   * Si faltara la segunda condición, quien se queda esperando en la puerta o
+   * trabaja sentado dejaría de contar como persona. Si faltara la primera, una
+   * persona a contraluz con confianza baja pero moviéndose se perdería.
+   *
+   * Una pista que se mueve deja de ser objeto sola: no hay que "desmarcarla".
+   */
+  _esObjeto(p) {
+    if (!this.filtroQuietos) return false;
+    if ((p.edad ?? 0) < this.segQuieto || p.estela.length < 8) return false;   // sin historia, no se juzga
+    if (p.scoreMed >= this.scoreQuieto) return false;                           // convence: es persona
+
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const c of p.estela) {
+      if (c.x < x0) x0 = c.x; if (c.x > x1) x1 = c.x;
+      if (c.y < y0) y0 = c.y; if (c.y > y1) y1 = c.y;
+    }
+    const recorrido = Math.hypot(x1 - x0, y1 - y0);
+    // Relativo al tamaño de la caja: 20 px son mucho para alguien lejano y nada
+    // para alguien cerca.
+    return recorrido < 0.35 * Math.max(p.caja.w, p.caja.h);
   }
 
   /** ¿La detección cae donde esa pista podría haber llegado? */
@@ -248,6 +304,8 @@ export class Tracker {
     }
     p.caja = { ...d.caja };
     p.score = d.score;
+    // Media móvil: una detección suelta que roza el umbral no cambia el juicio.
+    p.scoreMed = p.scoreMed == null ? d.score : p.scoreMed * 0.85 + d.score * 0.15;
     p.aciertos++;
     p.sinVer = 0;
     if (p.aciertos >= this.minAciertos) p.confirmada = true;
