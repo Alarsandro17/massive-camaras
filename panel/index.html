@@ -30,7 +30,7 @@
   const MEDIA_BASE = 'http://localhost:8889';
 
   // API del aparato. De aquí salen dos cosas que NO pasan por Supabase:
-  // las cajas de detección en vivo y las imágenes de los momentos.
+  // las cajas de detección en vivo y las imágenes de las identificaciones.
   //
   // No pasan por la nube a propósito. Las cajas son 5 por segundo y cámara,
   // desechables — guardarlas sería pagar almacenamiento por ruido. Y las
@@ -392,7 +392,7 @@
   .teja-anadir:hover { border-color: var(--serie-1); color: var(--serie-1); }
   .teja-anadir .mas { font-size: 30px; line-height: 1; font-weight: 300; }
 
-  /* ---------------------------------------------------------- momentos */
+  /* ------------------------------------------------- tomas (clips) */
   .tiras { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
   .toma {
     border: 1px solid var(--borde); border-radius: var(--r); overflow: hidden;
@@ -524,11 +524,7 @@
       <div id="contGrafico"></div>
     </div>
 
-    <div class="rejilla dos" id="secCamaras">
-      <div class="tarjeta">
-        <h2 style="margin-bottom:12px">Actividad en vivo</h2>
-        <div class="flujo" id="flujo"><div class="vacio">Esperando eventos…</div></div>
-      </div>
+    <div class="rejilla" id="secCamaras">
       <div class="tarjeta">
         <div class="titulo-fila">
           <h2>Cámaras</h2>
@@ -907,7 +903,7 @@ function arrancarDemo() {
     }
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  pintarCamaras(); pintarMural(); pintarFlujo(); pintarCifras(); pintarGrafico(); cargarClips();
+  pintarCamaras(); pintarMural(); pintarCifras(); pintarGrafico(); cargarClips();
   // En demostración no hay configuración que traer del aparato: las
   // cámaras de esta vista son inventadas. Sin await, que esta función no
   // es async y el navegador se quedaba en la pantalla de acceso.
@@ -940,7 +936,7 @@ async function cargarEventos() {
     .gte('ts', inicioDeHoy().toISOString())
     .order('ts', { ascending: false }).limit(500);
   eventos = data || [];
-  pintarFlujo();
+ 
   pintarCifras();
   pintarGrafico();
   cargarClips();
@@ -956,7 +952,7 @@ function escuchar() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'eventos' }, ({ new: e }) => {
       eventos.unshift(e);
       if (eventos.length > 500) eventos.pop();
-      pintarFlujo(); pintarCifras(); pintarGrafico();
+      pintarCifras(); pintarGrafico();
       // La imagen tarda un instante en escribirse en disco tras el evento.
       if (e.tipo === 'cruce') setTimeout(() => { cargarClips(); cargarIdentificaciones?.(); }, 1200);
     })
@@ -2356,29 +2352,6 @@ async function cargarClips() {
   }
 }
 
-function pintarFlujo() {
-  const n = $('#flujo');
-  if (!eventos.length) { n.innerHTML = '<div class="vacio">Sin eventos hoy.</div>'; return; }
-  n.innerHTML = eventos.slice(0, 60).map(e => {
-    const h = new Date(e.ts).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if (e.tipo !== 'cruce') return `
-      <div class="ev"><span class="hora">${h}</span>
-        <span class="pastilla aviso">${esc(e.tipo.replace(/_/g, ' '))}</span>
-        <span style="color:var(--tinta-2)">${esc(e.camara_id)}</span></div>`;
-    return `
-      <div class="ev">
-        <span class="hora">${h}</span>
-        <span class="pastilla ${e.sentido}">${e.sentido}</span>
-        <span style="flex:1">
-          ${e.persona_nombre
-            ? `<span class="quien">${esc(e.persona_nombre)}</span>
-               <span style="color:var(--tinta-3);font-size:12px"> · ${Number(e.similitud).toFixed(2)}</span>`
-            : `<span style="color:var(--tinta-3)">sin identificar</span>`}
-        </span>
-        <span style="color:var(--tinta-3);font-size:12px">${esc(e.camara_id)}</span>
-      </div>`;
-  }).join('');
-}
 
 /**
  * Barras agrupadas por hora. SVG a mano en vez de una librería: son dos
