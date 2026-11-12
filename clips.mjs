@@ -73,6 +73,14 @@ export class Clips extends Almacen {
         sinGente: 0,       // frames seguidos sin nadie
         maxPersonas: 0,
         pistas: new Set(),
+        // Tras cerrar un clip por TOPE, la escena suele ser la misma: alguien
+        // sentado, esperando. Grabar otro clip igual cada 20 s no aporta nada
+        // (medido: 8 clips idénticos seguidos de una persona en el sofá). En
+        // pausa no se abre otro hasta que aparezca alguien NUEVO, o hasta que
+        // la escena se quede vacía y vuelva alguien.
+        enPausa: false,
+        conocidas: new Set(),
+        vacioPausa: 0,
       });
     }
     return this.porCamara.get(camaraId);
@@ -96,6 +104,18 @@ export class Clips extends Almacen {
       e.anillo.push(Buffer.from(rgb));
       const tope = Math.max(1, Math.round(this.colaSeg * this.fps));
       while (e.anillo.length > tope) e.anillo.shift();
+
+      if (e.enPausa) {
+        if (!hayGente) {
+          // La escena se vació un rato: lo siguiente que pase es nuevo.
+          if (++e.vacioPausa >= Math.round(this.rematSeg * this.fps)) { e.enPausa = false; e.conocidas.clear(); }
+          return;
+        }
+        e.vacioPausa = 0;
+        const nueva = pistas.some(p => !e.conocidas.has(p.id));
+        if (!nueva) return;            // las mismas personas de antes: no se repite
+        e.enPausa = false;
+      }
 
       if (hayGente) this._abrir(camaraId, e, meta);
       return;
@@ -171,6 +191,8 @@ export class Clips extends Almacen {
     };
 
     e.ff = null; e.archivo = null; e.frames = 0; e.sinGente = 0;
+    // Cerró por tope con gente delante: pausa hasta que cambie algo.
+    if (motivo === 'tope') { e.enPausa = true; e.conocidas = new Set(e.pistas); e.vacioPausa = 0; }
 
     this.anotar(entrada);
 

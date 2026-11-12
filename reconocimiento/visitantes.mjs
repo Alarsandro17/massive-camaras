@@ -32,7 +32,11 @@ export class Visitantes {
    * @param {number} op.maximo    visitantes que se conservan como mucho (def. 500)
    * @param {number} op.tomasMax  huellas por visitante (def. 5)
    */
-  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 5 } = {}) {
+  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 5, segVisita = 300 } = {}) {
+    // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
+    // Sin esto, cada vez que el rastreador perdía a la persona un instante (al
+    // agacharse, contra un fondo oscuro) sumaba una visita: medido, 23 en un rato.
+    this.segVisita = segVisita;
     this.archivo = archivo;
     this.dias = dias;
     this.maximo = maximo;
@@ -89,6 +93,7 @@ export class Visitantes {
       huellas: [Float32Array.from(huella)],
       primera: ahora, ultima: ahora, veces: 1,
       camara: meta.camara ?? null, captura: meta.captura ?? null,
+      cara: meta.cara ?? null, caraTam: meta.caraTam ?? 0, clip: meta.clip ?? null,
     };
     this.items.set(v.id, v);
     this._podar();
@@ -100,10 +105,14 @@ export class Visitantes {
   visto(id, huella, similitud, meta = {}) {
     const v = this.items.get(id);
     if (!v) return null;
-    v.ultima = meta.ts || new Date().toISOString();
-    v.veces++;
+    const ahora = meta.ts || new Date().toISOString();
+    if (Date.parse(ahora) - Date.parse(v.ultima) > this.segVisita * 1000) v.veces++;
+    v.ultima = ahora;
     if (meta.camara) v.camara = meta.camara;
     if (meta.captura) v.captura = meta.captura;
+    if (meta.clip) v.clip = meta.clip;
+    // La cara más grande vista es la que mejor se reconoce a simple vista.
+    if (meta.cara && (meta.caraTam ?? 0) >= (v.caraTam ?? 0) * 0.9) { v.cara = meta.cara; v.caraTam = meta.caraTam ?? 0; }
     // Se guarda la huella nueva solo si aporta: si es casi igual a una que ya
     // tiene (otra toma de frente con la misma luz) no ayuda a reconocerlo
     // mejor y solo ocupa. Una de otro ángulo o con otra luz, sí.
@@ -111,6 +120,24 @@ export class Visitantes {
       v.huellas.push(Float32Array.from(huella));
       if (v.huellas.length > this.tomasMax) v.huellas.shift();
     }
+    this._guardar();
+    return publico(v);
+  }
+
+  /**
+   * La persona sigue en cámara y se le ve mejor la cara: se suma la huella (si
+   * aporta) y se cambia el recorte por el más grande. NO cuenta como otra visita.
+   */
+  mejorar(id, huella, similitud, meta = {}) {
+    const v = this.items.get(id);
+    if (!v) return null;
+    if (similitud < 0.8) {
+      v.huellas.push(Float32Array.from(huella));
+      if (v.huellas.length > this.tomasMax) v.huellas.shift();
+    }
+    if (meta.cara && (meta.caraTam ?? 0) > (v.caraTam ?? 0)) { v.cara = meta.cara; v.caraTam = meta.caraTam; }
+    if (meta.clip) v.clip = meta.clip;
+    v.ultima = meta.ts || new Date().toISOString();
     this._guardar();
     return publico(v);
   }

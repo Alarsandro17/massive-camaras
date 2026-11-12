@@ -83,12 +83,24 @@ if (fs.existsSync(p)) {
   ok(cab.includes('moov'), 'el índice está al principio (faststart)');
 }
 
-// --- 4. gente continua: se corta por tope, no graba sin fin --------------
+// --- 4. gente continua: se corta por tope y NO se repite ------------------
+// Antes, alguien sentado daba un clip idéntico cada maxSeg segundos (medido:
+// 8 seguidos de una persona en el sofá). Ahora, tras el tope, se espera a que
+// cambie algo: alguien nuevo, o que la escena se vacíe y vuelva alguien.
 for (let i = 0; i < 130; i++) c.frame('pasillo', frame(300 + i), conGente, { nombre: 'Pasillo' });
-const clipsPasillo = c.listar(99, 'pasillo');
-ok(clipsPasillo.length >= 2, 'un episodio largo se trocea en varios clips',
+let clipsPasillo = c.listar(99, 'pasillo');
+ok(clipsPasillo.length === 1, 'la misma persona quieta da UN clip, no uno cada 10 s',
    `${clipsPasillo.length} clips`);
-ok(clipsPasillo.every(x => x.motivo === 'tope'), 'se cierran por tope de duración');
+ok(clipsPasillo.every(x => x.motivo === 'tope'), 'se cierra por tope de duración');
+
+const otraPersona = [...conGente, { id: 2, caja: { x: 200, y: 10, w: 50, h: 100 } }];
+for (let i = 0; i < 3; i++) c.frame('pasillo', frame(500 + i), otraPersona, { nombre: 'Pasillo' });
+ok(!!c.porCamara.get('pasillo').ff, 'si aparece alguien nuevo, se vuelve a grabar');
+for (let i = 0; i < 60; i++) c.frame('pasillo', frame(510 + i), otraPersona, { nombre: 'Pasillo' });
+
+for (let i = 0; i < 10; i++) c.frame('pasillo', frame(600 + i), [], { nombre: 'Pasillo' });
+for (let i = 0; i < 3; i++) c.frame('pasillo', frame(620 + i), conGente, { nombre: 'Pasillo' });
+ok(!!c.porCamara.get('pasillo').ff, 'si la escena se vacía y vuelve la misma persona, se graba');
 ok(c.porCamara.get('pasillo').anillo.length <= 10,
    'la memoria no crece con la duración del episodio');
 

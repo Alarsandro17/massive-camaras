@@ -121,8 +121,10 @@ console.log('\nVisitantes: personas sin nombre');
   const otraVez = parecida(cara, 0.6, 5);
   const b = vis.buscar(otraVez, 0.363);
   ok(b?.visitante.id === 'v1', 'si vuelve, se la reconoce como Visitante 1', String(b?.similitud));
-  const v1b = vis.visto('v1', otraVez, b.similitud, { captura: 'b.jpg' });
-  ok(v1b.veces === 2 && v1b.captura === 'b.jpg', 'cuenta las veces y guarda la foto más reciente');
+  const pronto = vis.visto('v1', otraVez, 0.95, {});   // casi idéntica: no añade huella
+  ok(pronto.veces === 1, 'si el rastreador la pierde un instante y la recupera, NO es otra visita');
+  const v1b = vis.visto('v1', otraVez, b.similitud, { captura: 'b.jpg', ts: new Date(Date.now() + 10 * 60000).toISOString() });
+  ok(v1b.veces === 2 && v1b.captura === 'b.jpg', 'si vuelve 10 minutos después, sí cuenta como otra visita');
   ok(v1b.tomas === 2, 'una toma distinta (0,6) se añade: ayuda a reconocerla mejor');
   vis.visto('v1', parecida(cara, 0.95, 6), 0.95);
   ok(vis.obtener('v1').huellas.length === 2, 'una casi idéntica (0,95) no se añade: no aporta');
@@ -132,7 +134,7 @@ console.log('\nVisitantes: personas sin nombre');
   ok(v2.alias === 'Visitante 2', 'la siguiente persona nueva es Visitante 2');
 
   const re = new Visitantes(path.join(dir, 'vis.json'));
-  ok(re.tamano === 2 && re.obtener('v1').veces === 3 && re.buscar(otraVez, 0.363)?.visitante.id === 'v1', 'sobrevive a un reinicio y sigue reconociendo');
+  ok(re.tamano === 2 && re.obtener('v1').veces === 2 && re.buscar(otraVez, 0.363)?.visitante.id === 'v1', 'sobrevive a un reinicio y sigue reconociendo');
   ok(re.nuevo(huella(90)).alias === 'Visitante 3', 'la numeración continúa tras reiniciar (no reutiliza números)');
 
   // Guardar el rostro: las huellas pasan al registro y la persona se reconoce por su nombre.

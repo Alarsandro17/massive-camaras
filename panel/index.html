@@ -130,6 +130,12 @@
     background: color-mix(in srgb, var(--tinta) 8%, transparent);
   }
   .ident .q { font-weight: 600; }
+  /* El zoom de la cara: lo que de verdad sirve para saber quién es. */
+  .ident .rostro, #tramoCara {
+    width: 84px; height: 84px; flex: none; border-radius: 50%; object-fit: cover;
+    background: color-mix(in srgb, var(--tinta) 8%, transparent);
+    border: 2px solid var(--borde);
+  }
   .ident .h { font-size: 12px; color: var(--tinta-3); margin-top: 2px; }
   .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
   .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
@@ -138,7 +144,7 @@
   .etq.reconocida, .etq.confirmada { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
   .etq.pendiente { background: color-mix(in srgb, #e0a000 18%, transparent); color: #a06d00; }
   .etq.rechazada { background: color-mix(in srgb, var(--tinta) 8%, transparent); color: var(--tinta-3); }
-  @media (max-width: 560px) { .ident { flex-direction: column; } .ident .foto { width: 100%; } }
+  @media (max-width: 560px) { .ident { flex-wrap: wrap; } .ident .foto { width: calc(100% - 100px); } }
 
   /* ------------------------------------------------- sub-navegación */
   /* Barra fija bajo la cabecera: una sola página muy larga se recorre mejor
@@ -734,6 +740,7 @@
       <span class="crece"></span>
       <button id="btnCerrarTramo" class="chico">Cerrar</button>
     </div>
+    <img id="tramoCara" alt="Rostro" class="oculto" style="display:block;margin:0 auto 10px">
     <video id="tramoVideo" controls playsinline style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>
     <img id="tramoFoto" alt="" class="oculto" style="width:100%;border-radius:8px">
     <small id="tramoNota"></small>
@@ -1659,6 +1666,11 @@ const horaCorta = ts => {
 };
 const nombreEstado = { reconocida: 'reconocida', pendiente: 'por confirmar', confirmada: 'confirmada', rechazada: 'no era', visitante: 'visitante' };
 const vecesTxt = n => n > 1 ? `visto ${n} veces` : 'primera vez';
+const urlCara = a => `${APARATO_BASE}/api/v1/caras/${encodeURIComponent(a)}`;
+// Si el recorte ya se podó, que no quede el icono de imagen rota.
+const imgRostro = a => a
+  ? `<img class="rostro" loading="lazy" alt="Rostro" src="${urlCara(a)}" onerror="this.style.visibility='hidden'">`
+  : '<div class="rostro"></div>';
 
 async function cargarIdentificaciones() {
   if (DEMO) return;
@@ -1701,6 +1713,7 @@ async function cargarIdentificaciones() {
         <button data-acc="rechazar">No es nadie registrado</button>` : '';
     return `
       <div class="ident" data-id="${esc(i.id)}">
+        ${imgRostro(i.cara)}
         ${foto}
         <div style="flex:1;min-width:0">
           <div class="q">${titulo}<span class="etq ${i.estado === 'visitante' ? 'pendiente' : i.estado}">${etiqueta}</span></div>
@@ -1742,6 +1755,7 @@ async function cargarVisitantes(lista) {
     lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Solo se guarda una huella numérica de la cara, no la foto.</small>` +
       visitantesLista.map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
+        ${imgRostro(v.cara)}
         ${v.captura
           ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}">`
           : '<div class="foto"></div>'}
@@ -1750,6 +1764,7 @@ async function cargarVisitantes(lista) {
           <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
           <div class="acc">
             <button data-guardar class="principal" style="width:auto">Guardar rostro</button>
+            <button data-clip ${v.clip || v.captura ? '' : 'disabled'}>Ver clip</button>
             <button data-olvidar>Olvidar</button>
           </div>
         </div>
@@ -1758,6 +1773,10 @@ async function cargarVisitantes(lista) {
       const id = fila.dataset.vis;
       fila.querySelector('[data-guardar]').addEventListener('click', () => guardarVisitante(id));
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
+      fila.querySelector('[data-clip]').addEventListener('click', () => {
+        const v = visitantesLista.find(x => x.id === id);
+        verTramo({ ...v, ts: v.ultima, candidato: { nombre: v.alias } });
+      });
     });
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
 }
@@ -1814,6 +1833,9 @@ function verTramo(i) {
   $('#tramoTitulo').textContent = `${i.asignada?.nombre || i.candidato?.nombre || 'Persona'} · ${horaCorta(i.ts)}`;
   nota.textContent = '';
   img.classList.add('oculto'); v.classList.remove('oculto');
+  const rc = $('#tramoCara');
+  rc.classList.toggle('oculto', !i.cara);
+  if (i.cara) rc.src = urlCara(i.cara);
   // Si el clip no carga (todavía se está grabando, o ya se borró por
   // antigüedad), al menos la foto del momento del cruce.
   const sinClip = t => {

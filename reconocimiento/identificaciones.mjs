@@ -75,6 +75,7 @@ export class Identificaciones {
       // añadirla como toma si alguien confirma.
       huella: e.estado === 'pendiente' && e.huella ? Array.from(e.huella) : null,
       captura: e.captura ?? null,
+      cara: e.cara ?? null,          // recorte de la cara (zoom)
       clip: e.clip ?? null,
       // Visitantes: cuántas veces se le ha visto, y si es la primera.
       ...(e.estado === 'visitante' ? { veces: e.veces ?? 1, nuevo: !!e.nuevo } : {}),
@@ -92,6 +93,14 @@ export class Identificaciones {
   }
 
   get pendientes() { return this.items.filter(i => i.estado === 'pendiente').length; }
+
+  /** Cambia el recorte de cara de una entrada por uno mejor, sin tocar lo demás. */
+  actualizarCara(id, cara) {
+    const i = this.obtener(id);
+    if (!i || !cara) return;
+    i.cara = cara;
+    this._guardar();
+  }
 
   /** La entrada completa, huella incluida. Solo para uso interno del aparato. */
   obtener(id) { return this.items.find(i => i.id === id) || null; }

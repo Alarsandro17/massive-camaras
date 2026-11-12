@@ -26,6 +26,7 @@ import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
+import { Caras } from './reconocimiento/caras.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
@@ -64,6 +65,17 @@ const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
 const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
   ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14 })
   : null;
+// Recortes de la cara (el «zoom» del rostro), en su propio almacén.
+const caras = cfgRostros.activo ? new Caras({
+  dir: path.join(AQUI, 'caras'),
+  ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
+  dias: cfgRostros.visitantesDias ?? 14,
+}) : null;
+// Mientras la persona sigue en cámara, cada cuánto se mira si hay una cara
+// mejor que la guardada.
+const MS_MEJORA = (cfgRostros.segMejora ?? 8) * 1000;
+const coseno = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
 // Ancho mínimo de la cara (px, en el letterbox de 640) para identificar. Con
 // menos, la huella es floja y confunde a unos con otros.
 const CARA_MIN = cfgRostros.caraMin ?? 40;
@@ -361,21 +373,32 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
       x: p.caja.x / anc, y: p.caja.y / alt, w: p.caja.w / anc, h: p.caja.h / alt })),
   }) : null;
 
+  // El zoom de la cara: recortada del mismo letterbox en que se detectó.
+  const caraArchivo = caras?.guardar(est.lb, cara.caja, { camara: c.id, pista: pista.id, ts }) ?? null;
+  const clip = clips?.enCurso?.(c.id) ?? null;
+
   if (r.tipo === 'visitante') {
+    const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip };
     const v = hallado
-      ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, { ts, camara: c.id, captura })
-      : visitantes.nuevo(h, { ts, camara: c.id, captura });
+      ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, meta)
+      : visitantes.nuevo(h, meta);
     r.id = v.id; r.nombre = v.alias; r.veces = v.veces;
   }
 
-  identificaciones?.agregar({
+  const item = identificaciones?.agregar({
     ts, camara: c.id, nombreCamara: c.nombre, pista: pista.id,
     estado: r.estado, candidato: { id: r.id, nombre: r.nombre },
     similitud: r.similitud, umbral, veces: r.veces, nuevo: r.nuevo,
     huella: r.estado === 'pendiente' ? h : null,     // solo la duda la necesita
-    captura, clip: clips?.enCurso?.(c.id) ?? null,
+    captura, cara: caraArchivo, clip,
   });
 
+  // Solo en memoria: para poder mejorar la toma mientras siga en cámara y
+  // comprobar que sigue siendo la misma persona.
+  r.itemId = item?.id ?? null;
+  r.h0 = h;
+  r.caraTam = cara.caja.w;
+  r.ultMejora = Date.now();
   est.ident.set(pista.id, r);
   // La etiqueta que el panel pone sobre la caja en vivo.
   est.identidades.set(pista.id, r.tipo === 'pendiente' ? `¿${r.nombre}?` : r.nombre);
@@ -390,6 +413,43 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
     log(`${c.id}: ${r.nombre} · ${r.nuevo ? 'nuevo' : `visto ${r.veces} veces (${r.similitud})`}`);
   }
   return r;
+}
+
+/**
+ * La persona sigue en cámara: si ahora se le ve la cara bastante más grande
+ * que en la toma guardada, se guarda el nuevo recorte y, si es un visitante,
+ * se suma su huella. Alguien que se queda un rato quieto acaba con una buena
+ * toma, que es la que hace falta para ponerle nombre.
+ *
+ * Antes de sumar nada se comprueba que sea la MISMA persona que se identificó
+ * al principio: si el rastreador confundió a dos, sumar la huella mezclaría
+ * caras de gente distinta. Si no coincide, se olvida la identidad de esa pista
+ * y se la vuelve a identificar desde cero.
+ */
+async function mejorarToma(est, c, p, r, carasFrame) {
+  if (Date.now() - r.ultMejora < MS_MEJORA) return;
+  r.ultMejora = Date.now();
+  const cara = carasFrame.find(f => f.caja.w >= CARA_MIN &&
+                                    centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
+  if (!cara || cara.caja.w < r.caraTam * 1.15) return;     // no es mejor que la que hay
+
+  let h;
+  try { h = await rostros.huella(est.lb, cara); } catch { return; }
+  const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
+  const s = coseno(h, r.h0);
+  if (s < umbral) {
+    log(`${c.id}: la pista #${p.id} ya no parece ${r.nombre} (${s.toFixed(2)}); se vuelve a identificar`);
+    est.ident.delete(p.id);
+    est.identidades.delete(p.id);
+    return;
+  }
+
+  const ts = new Date().toISOString();
+  const caraArchivo = caras?.guardar(est.lb, cara.caja, { camara: c.id, pista: p.id, ts }) ?? null;
+  if (r.tipo === 'visitante')
+    visitantes?.mejorar(r.id, h, s, { ts, cara: caraArchivo, caraTam: cara.caja.w, clip: clips?.enCurso?.(c.id) ?? null });
+  if (r.itemId) identificaciones?.actualizarCara(r.itemId, caraArchivo);
+  r.caraTam = cara.caja.w;
 }
 
 /** ¿El centro de la caja `a` cae dentro de la caja `b`? */
@@ -571,7 +631,9 @@ function arrancarCamara(c) {
             // bien alineada. Una sola vez por pista.
             if (registro || visitantes) {
               for (const p of pistas) {
-                if (est.ident.has(p.id) || p.objeto || p.score < (c.umbral ?? 0.5)) continue;
+                const ya = est.ident.get(p.id);
+                if (ya && ya.tipo !== 'nada') { await mejorarToma(est, c, p, ya, caras); continue; }
+                if (ya || p.objeto || p.score < (c.umbral ?? 0.5)) continue;
                 const cara = caras.find(f => f.caja.w >= CARA_MIN &&
                                              centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
                 if (!cara) continue;
@@ -1248,6 +1310,19 @@ http.createServer(async (req, res) => {
     const n = capturas.vaciar();
     emitir({ tipo: 'capturas_borradas', cuantas: n });
     return json(res, { borradas: n });
+  }
+
+  // --- recortes de cara ---
+  const mcar = ruta.match(/^\/api\/v1\/caras\/(.+)$/);
+  if (mcar && req.method === 'GET') {
+    const p = caras?.ruta(decodeURIComponent(mcar[1]));
+    if (!p) return json(res, { error: 'cara no encontrada' }, 404);
+    try {
+      const img = fs.readFileSync(p);
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length,
+        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=600' });
+      return res.end(img);
+    } catch { return json(res, { error: 'cara no encontrada' }, 404); }
   }
 
   const mc = ruta.match(/^\/api\/v1\/capturas\/(.+)$/);
