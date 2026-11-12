@@ -697,7 +697,7 @@
       <button id="btnCerrarTramo" class="chico">Cerrar</button>
     </div>
     <img id="tramoCara" alt="Rostro" class="oculto" style="display:block;margin:0 auto 10px">
-    <video id="tramoVideo" controls playsinline style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>
+    <video disablepictureinpicture id="tramoVideo" controls playsinline style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>
     <img id="tramoFoto" alt="" class="oculto" style="width:100%;border-radius:8px">
     <small id="tramoNota"></small>
   </div>
@@ -797,7 +797,7 @@
       <button id="btnCerrarVisor">Cerrar</button>
     </div>
     <div class="lienzo-wrap">
-      <video id="visorVideo" autoplay muted playsinline></video>
+      <video disablepictureinpicture id="visorVideo" autoplay muted playsinline></video>
       <canvas id="visorCajas"></canvas>
     </div>
     <div class="visor-pie">
@@ -2214,7 +2214,7 @@ function pintarMural() {
     return `
     <div class="teja" data-cam="${esc(c.id)}">
       <div class="lienzo-wrap">
-        <video autoplay muted playsinline></video>
+        <video disablepictureinpicture autoplay muted playsinline></video>
         <canvas></canvas>
       </div>
       <div class="teja-pie">
@@ -2335,7 +2335,7 @@ async function cargarClips() {
       return `
         <div class="toma">
           <div class="lienzo-wrap">
-            <video src="${APARATO_BASE}/api/v1/clips/${encodeURIComponent(c.archivo)}"
+            <video disablepictureinpicture src="${APARATO_BASE}/api/v1/clips/${encodeURIComponent(c.archivo)}"
                    controls preload="metadata" playsinline
                    style="width:100%;height:100%;object-fit:contain;background:#000"></video>
           </div>
