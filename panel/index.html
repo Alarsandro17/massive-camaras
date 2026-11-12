@@ -172,7 +172,7 @@
   /* ------------------------------------------------------------ tarjetas */
   .rejilla { display: grid; gap: 14px; }
   .cifras {
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     margin-bottom: 18px;
   }
   .tarjeta {
@@ -487,19 +487,6 @@
         <div class="etiqueta">Viendo ahora <span class="latido" title="dato en vivo del aparato"></span></div>
         <div class="numero" id="vivoTotal">—</div>
         <div class="pie" id="vivoDetalle">esperando al aparato</div>
-      </div>
-      <div class="tarjeta">
-        <div class="etiqueta">Aforo ahora</div>
-        <div class="numero" id="cifraAforo">—</div>
-        <div class="pie" id="pieAforo">personas dentro</div>
-      </div>
-      <div class="tarjeta">
-        <div class="etiqueta">Entradas hoy</div>
-        <div class="numero chico" id="cifraEntradas">—</div>
-      </div>
-      <div class="tarjeta">
-        <div class="etiqueta">Salidas hoy</div>
-        <div class="numero chico" id="cifraSalidas">—</div>
       </div>
       <div class="tarjeta">
         <div class="etiqueta">Visitantes hoy</div>
@@ -990,21 +977,8 @@ function pararRealtime() { if (canal) { sb.removeChannel(canal); canal = null; }
 
 // --------------------------------------------------------------- pintado
 function pintarCifras() {
-  const cruces = eventos.filter(e => e.tipo === 'cruce');
-  const ent = cruces.filter(e => e.sentido === 'entrada').length;
-  const sal = cruces.filter(e => e.sentido === 'salida').length;
-  // El aforo real lo lleva el aparato; aquí sumamos lo que reportan las cámaras.
-  const aforo = camaras.reduce((a, c) => a + ((c.entradas || 0) - (c.salidas || 0)), 0);
-
-  $('#cifraEntradas').textContent = ent;
-  $('#cifraSalidas').textContent = sal;
-  // Un aforo negativo significa que se contaron salidas de gente que ya
-  // estaba dentro antes de encender. Mostrar "-3" confunde; mostramos 0.
-  $('#cifraAforo').textContent = Math.max(0, aforo);
-  $('#pieAforo').textContent = aforo < 0
-    ? 'personas dentro · hubo salidas previas al arranque'
-    : 'personas dentro';
-
+  // Aforo, entradas y salidas se quitaron: dependen de cruces de línea y
+  // en un hotel lo que cuenta es quién se ve y cuántos visitantes distintos.
   const activas = camaras.filter(c => c.estado === 'activa').length;
   $('#cifraCamaras').textContent = `${activas}/${camaras.length}`;
   $('#pieCamaras').textContent = activas === camaras.length ? 'todas en línea' : 'alguna caída';
