@@ -944,7 +944,7 @@ function arrancarDemo() {
     }
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  pintarCamaras(); pintarMural(); pintarFlujo(); pintarCifras(); pintarGrafico(); cargarMomentos(); cargarClips();
+  pintarCamaras(); pintarMural(); pintarFlujo(); pintarCifras(); pintarGrafico(); cargarClips();
   // En demostración no hay configuración que traer del aparato: las
   // cámaras de esta vista son inventadas. Sin await, que esta función no
   // es async y el navegador se quedaba en la pantalla de acceso.
@@ -980,7 +980,7 @@ async function cargarEventos() {
   pintarFlujo();
   pintarCifras();
   pintarGrafico();
-  cargarMomentos(); cargarClips();
+  cargarClips();
 }
 
 /**
@@ -995,7 +995,7 @@ function escuchar() {
       if (eventos.length > 500) eventos.pop();
       pintarFlujo(); pintarCifras(); pintarGrafico();
       // La imagen tarda un instante en escribirse en disco tras el evento.
-      if (e.tipo === 'cruce') setTimeout(() => { cargarMomentos(); cargarClips(); cargarIdentificaciones?.(); }, 1200);
+      if (e.tipo === 'cruce') setTimeout(() => { cargarClips(); cargarIdentificaciones?.(); }, 1200);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
       const i = camaras.findIndex(x => x.id === c.id);
@@ -2289,83 +2289,6 @@ addEventListener('keydown', e => {
   else cerrarVisor();
 });
 
-
-/* ==========================================================================
-   MOMENTOS DE DETECCIÓN
-
-   Una imagen del instante en que alguien cruzó, con la caja de quien cruzó
-   dibujada encima. Es lo que contesta «¿y este conteo raro qué fue?».
-
-   Las imágenes vienen del aparato, no de Supabase. Son de personas
-   identificables y se quedan en el hotel; el aparato las poda solo por
-   número y por días.
-   ========================================================================== */
-async function cargarMomentos() {
-  const n = $('#momentos'), nota = $('#momentosNota');
-  // La sección se quitó del panel; las fotos se siguen usando en Identificaciones.
-  if (!n) return;
-
-  if (DEMO) {
-    n.innerHTML = '<div class="vacio">En modo demostración no hay imágenes reales.</div>';
-    return;
-  }
-
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/capturas?n=12`, { cache: 'no-store' });
-    if (!r.ok) throw new Error(`el aparato respondió ${r.status}`);
-    const d = await r.json();
-
-    if (!d.activo) {
-      nota.textContent = '';
-      n.innerHTML = '<div class="vacio">Desactivado. No se está guardando ninguna imagen.</div>';
-      return;
-    }
-
-    nota.textContent = `se conservan ${d.retencion.maximo} como máximo, ${d.retencion.dias} días`;
-
-    if (!d.capturas.length) {
-      n.innerHTML = '<div class="vacio">Todavía no se ha detectado ningún cruce.</div>';
-      return;
-    }
-
-    n.innerHTML = d.capturas.map(c => {
-      const h = new Date(c.ts).toLocaleTimeString('es-PE',
-        { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const f = new Date(c.ts).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' });
-      const quien = c.personaNombre ? esc(c.personaNombre) : `Pista #${c.pista}`;
-      // Las cajas van en un overlay SVG en vez de quemarse en el JPEG: así
-      // la imagen guardada no está alterada, que es lo que se querría si
-      // alguna vez hay que enseñarla como prueba de algo.
-      const cajas = (c.cajas || []).map(b => `
-        <rect x="${(b.x * 100).toFixed(1)}%" y="${(b.y * 100).toFixed(1)}%"
-              width="${(b.w * 100).toFixed(1)}%" height="${(b.h * 100).toFixed(1)}%"
-              fill="none" stroke="${b.cruza ? 'var(--serie-2)' : 'rgba(255,255,255,.55)'}"
-              stroke-width="${b.cruza ? 3 : 2}" rx="2"/>`).join('');
-
-      return `
-        <button class="toma" data-img="${esc(c.archivo)}">
-          <div class="lienzo-wrap">
-            <img src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(c.archivo)}"
-                 alt="Detección de ${quien} a las ${h}" loading="lazy">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none"
-                 style="position:absolute;inset:0;width:100%;height:100%">${cajas}</svg>
-          </div>
-          <div class="pie">
-            <div class="q">${quien}</div>
-            <div class="h">${f} · ${h} · ${esc(c.sentido || '')}</div>
-          </div>
-        </button>`;
-    }).join('');
-
-  } catch {
-    nota.textContent = '';
-    n.innerHTML = `<div class="vacio">${
-      location.protocol === 'https:'
-        ? 'No disponibles desde el panel publicado: las imágenes están en el aparato, en la red del hotel.'
-        : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?'
-    }</div>`;
-  }
-}
 
 /* ==========================================================================
    CLIPS DE MOVIMIENTO
