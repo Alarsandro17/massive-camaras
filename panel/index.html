@@ -466,7 +466,6 @@
     <a href="#tarjetaVivo">En vivo</a>
     <a href="#secFlujo">Flujo</a>
     <a href="#secCamaras">Cámaras</a>
-    <a href="#tarjetaPersonas">Personas</a>
     <a href="#tarjetaIdent">Identificaciones</a>
     <a href="#tarjetaClips">Clips</a>
   </nav>
@@ -490,6 +489,11 @@
       <div class="tarjeta">
         <div class="etiqueta">Salidas hoy</div>
         <div class="numero chico" id="cifraSalidas">—</div>
+      </div>
+      <div class="tarjeta">
+        <div class="etiqueta">Visitantes hoy</div>
+        <div class="numero chico" id="cifraVisitantes">—</div>
+        <div class="pie" id="pieVisitantes">personas distintas</div>
       </div>
       <div class="tarjeta">
         <div class="etiqueta">Cámaras</div>
@@ -535,16 +539,6 @@
       </div>
     </div>
 
-    <div class="tarjeta" id="tarjetaPersonas" style="margin-top:18px">
-      <div class="titulo-fila">
-        <h2>Personas registradas</h2>
-        <span class="crece"></span>
-        <span id="personasNota" style="font-size:13px;color:var(--tinta-3)"></span>
-        <button id="btnRegistrar" class="chico">Registrar</button>
-      </div>
-      <div id="listaPersonas"><div class="vacio">—</div></div>
-    </div>
-
     <div class="tarjeta" id="tarjetaIdent" style="margin-top:18px">
       <div class="titulo-fila">
         <h2>Identificaciones</h2>
@@ -552,9 +546,8 @@
         <span id="identNota" style="font-size:13px;color:var(--tinta-3)"></span>
       </div>
       <div class="filtros-ident">
-        <button data-filtro="pendiente" class="activo">Por confirmar <span id="identCuenta"></span></button>
-        <button data-filtro="visitantes">Visitantes</button>
-        <button data-filtro="">Todas</button>
+        <button data-filtro="visitantes" class="activo">Visitantes</button>
+        <button data-filtro="">Historial</button>
       </div>
       <div id="listaIdent"><div class="vacio">—</div></div>
     </div>
@@ -691,43 +684,6 @@
 
     <div style="display:flex;gap:8px;margin-top:16px">
       <button id="btnGuardarCam" class="principal crece">Guardar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ============================================== REGISTRAR UNA PERSONA (cara) -->
-<div id="veloPersona" class="velo oculto">
-  <div class="caja ficha" style="max-width:480px">
-    <div class="titulo-fila" style="margin-bottom:4px">
-      <h2 id="personaTitulo">Registrar persona</h2>
-      <span class="crece"></span>
-      <button id="btnCerrarPersona" class="chico">Cerrar</button>
-    </div>
-    <p class="nota">
-      La persona se pone <strong>de frente a la cámara</strong>, a uno o dos
-      metros y con buena luz, y se pulsa el botón. Se guarda una huella
-      numérica de la cara, <strong>no la foto</strong>, y solo en este aparato.
-      Repite desde otro ángulo con «Añadir toma» para que acierte más.
-    </p>
-    <label>Cámara
-      <select id="perCamara" style="width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--borde);background:var(--fondo);color:var(--tinta)"></select>
-    </label>
-    <label>Nombre
-      <input id="perNombre" placeholder="María Pérez" autocomplete="off">
-    </label>
-    <label>Rol <small>(opcional)</small>
-      <input id="perRol" placeholder="Recepción" autocomplete="off">
-    </label>
-    <div id="perMsg" class="aviso-error oculto"></div>
-    <div id="perOk" class="estado-rtmp llega oculto"></div>
-    <div style="margin-top:16px">
-      <button id="btnTomarCara" class="principal">Tomar cara y registrar</button>
-      <button id="btnFotoPersona" type="button" style="width:100%;margin-top:8px;padding:9px">Subir una foto en su lugar</button>
-      <input type="file" id="perArchivo" accept="image/*" class="oculto">
-      <small>La foto se usa un instante para sacar la huella y <strong>no se guarda</strong>.
-        Mejor de frente, con luz y con una sola persona. El sistema compara caras:
-        no comprueba quién es la persona, y una foto mostrada a la cámara también
-        puede reconocerse.</small>
     </div>
   </div>
 </div>
@@ -1656,7 +1612,7 @@ $('#btnRegistrar')?.addEventListener('click', () => abrirPersona(null));
      · «Es otra persona»     la toma va a esa otra persona registrada
      · «No es nadie»         se descarta la huella
    ========================================================================== */
-let identFiltro = 'pendiente';
+let identFiltro = 'visitantes';
 let identItems = [];
 
 const horaCorta = ts => {
@@ -1683,7 +1639,6 @@ async function cargarIdentificaciones() {
     const d = await r.json();
     if (!d.activo) { lista.innerHTML = '<div class="vacio">Reconocimiento facial desactivado.</div>'; return; }
     identItems = d.items || [];
-    $('#identCuenta').textContent = d.pendientes ? `(${d.pendientes})` : '';
     $('#identNota').textContent = d.pendientes ? `${d.pendientes} por confirmar` : '';
   } catch {
     lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>';
@@ -1720,7 +1675,7 @@ async function cargarIdentificaciones() {
           <div class="h">${esc(i.nombreCamara || i.camara)} · ${horaCorta(i.ts)}${parecido}</div>
           <div class="acc">
             ${acciones}
-            ${i.estado === 'visitante' ? `<button data-guardar="${esc(i.candidato.id)}">Guardar rostro</button>` : ''}
+            ${i.estado === 'visitante' ? `<button data-etiquetar="${esc(i.candidato.id)}">Etiquetar</button>` : ''}
             <button data-tramo ${i.clip || i.captura ? '' : 'disabled'}>Ver tramo</button>
           </div>
         </div>
@@ -1732,7 +1687,7 @@ async function cargarIdentificaciones() {
     fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
     fila.querySelector('[data-otra]')?.addEventListener('change', e => { if (e.target.value) resolverIdent(id, 'otra', e.target.value); });
     fila.querySelector('[data-tramo]')?.addEventListener('click', () => verTramo(identItems.find(x => x.id === id)));
-    fila.querySelector('[data-guardar]')?.addEventListener('click', e => guardarVisitante(e.currentTarget.dataset.guardar));
+    fila.querySelector('[data-etiquetar]')?.addEventListener('click', e => etiquetarVisitante(e.currentTarget.dataset.etiquetar));
   });
 }
 
@@ -1752,7 +1707,7 @@ async function cargarVisitantes(lista) {
       lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
       return;
     }
-    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Solo se guarda una huella numérica de la cara, no la foto.</small>` +
+    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Se guardan una huella numérica y un recorte de la cara, solo en este equipo.</small>` +
       visitantesLista.map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
@@ -1760,10 +1715,10 @@ async function cargarVisitantes(lista) {
           ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}">`
           : '<div class="foto"></div>'}
         <div style="flex:1;min-width:0">
-          <div class="q">${esc(v.alias)}<span class="etq pendiente">${vecesTxt(v.veces)}</span></div>
+          <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span style="font-weight:400">${esc(v.etiqueta)}</span>` : ''}<span class="etq pendiente">${vecesTxt(v.veces)}</span></div>
           <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
           <div class="acc">
-            <button data-guardar class="principal" style="width:auto">Guardar rostro</button>
+            <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
             <button data-clip ${v.clip || v.captura ? '' : 'disabled'}>Ver clip</button>
             <button data-olvidar>Olvidar</button>
           </div>
@@ -1771,7 +1726,7 @@ async function cargarVisitantes(lista) {
       </div>`).join('');
     lista.querySelectorAll('[data-vis]').forEach(fila => {
       const id = fila.dataset.vis;
-      fila.querySelector('[data-guardar]').addEventListener('click', () => guardarVisitante(id));
+      fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
       fila.querySelector('[data-clip]').addEventListener('click', () => {
         const v = visitantesLista.find(x => x.id === id);
@@ -1781,23 +1736,40 @@ async function cargarVisitantes(lista) {
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
 }
 
-async function guardarVisitante(id) {
+/**
+ * Una nota informal sobre un visitante: «huésped de la 204», «repartidor».
+ * En un hotel no se registra a nadie con su nombre; esto solo ayuda a
+ * reconocer de un vistazo a quien ya lleva un tiempo viniendo.
+ */
+async function etiquetarVisitante(id) {
   if (!visitantesLista.some(x => x.id === id)) {
     try { visitantesLista = (await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' })).json()).visitantes || []; } catch {}
   }
   const v = visitantesLista.find(x => x.id === id);
-  const nombre = prompt(`Guardar el rostro de ${v?.alias || 'este visitante'}.\n\nNombre de la persona:`);
-  if (!nombre || !nombre.trim()) return;
+  const texto = prompt(`Nota informal para ${v?.alias || 'este visitante'}\n(por ejemplo «huésped de la 204»; vacío para quitarla):`, v?.etiqueta || '');
+  if (texto === null) return;               // canceló
   try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/guardar`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nombre: nombre.trim() }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) return alert(d.error || `El aparato respondió ${r.status}.`);
-    alert(`Guardado: ${d.persona?.nombre} (${d.persona?.tomas} toma${d.persona?.tomas === 1 ? '' : 's'}). Desde ahora se le reconoce por su nombre.`);
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ etiqueta: texto }) });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  await cargarPersonas();
-  await cargarIdentificaciones();
+  cargarIdentificaciones();
+}
+
+/** Visitantes distintos de hoy: la cifra que de verdad le importa al hotel. */
+async function cargarResumenVisitantes() {
+  if (DEMO) return;
+  try {
+    const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=1`, { cache: 'no-store' })).json();
+    if (!d.activo || !d.hoy) return;
+    $('#cifraVisitantes').textContent = d.hoy.unicos;
+    $('#pieVisitantes').textContent = d.hoy.unicos
+      ? `${d.hoy.nuevos} nuevo${d.hoy.nuevos === 1 ? '' : 's'} · ${d.hoy.vuelven} vuelve${d.hoy.vuelven === 1 ? '' : 'n'}`
+      : 'personas distintas';
+    if (identFiltro === 'visitantes')
+      $('#identNota').textContent = `Hoy: ${d.hoy.unicos} visitante${d.hoy.unicos === 1 ? '' : 's'}`;
+  } catch { $('#pieVisitantes').textContent = 'sin conexión con el aparato'; }
 }
 
 async function olvidarVisitante(id) {
@@ -1868,7 +1840,8 @@ $('#btnCerrarTramo')?.addEventListener('click', cerrarTramo);
 $('#veloTramo')?.addEventListener('click', e => { if (e.target.id === 'veloTramo') cerrarTramo(); });
 // Las dudas llegan en cualquier momento: se mira cada 15 s, además de tras cada cruce.
 cargarIdentificaciones();
-setInterval(() => { if (!document.hidden) cargarIdentificaciones(); }, 15000);
+cargarResumenVisitantes();
+setInterval(() => { if (!document.hidden) { cargarIdentificaciones(); cargarResumenVisitantes(); } }, 15000);
 
 /* Sub-navegación: la altura de la cabecera cambia con el tema y el ancho, así
    que se mide en vez de suponerla; y la sección actual se marca con un

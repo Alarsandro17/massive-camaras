@@ -142,6 +142,39 @@ export class Visitantes {
     return publico(v);
   }
 
+  /**
+   * Una nota informal sobre un visitante: «huésped de la 204», «repartidor».
+   * NO es un nombre ni un registro: en un hotel no se identifica formalmente a
+   * nadie, solo se cuenta. Vacía, la quita.
+   */
+  etiquetar(id, texto) {
+    const v = this.items.get(id);
+    if (!v) return null;
+    const t = String(texto ?? '').trim().slice(0, 40);
+    v.etiqueta = t || null;
+    this._guardar();
+    return publico(v);
+  }
+
+  /** Cómo se le muestra: su etiqueta si la tiene, si no su número. */
+  static rotulo(v) { return v.etiqueta ? `${v.alias} · ${v.etiqueta}` : v.alias; }
+
+  /**
+   * El conteo que de verdad le importa a un hotel: cuántas personas distintas
+   * se han visto desde `desde`, y de ellas cuántas eran nuevas y cuántas ya
+   * habían venido antes.
+   */
+  resumen(desde) {
+    const t = Date.parse(desde);
+    let unicos = 0, nuevos = 0;
+    for (const v of this.items.values()) {
+      if (Date.parse(v.ultima) < t) continue;
+      unicos++;
+      if (Date.parse(v.primera) >= t) nuevos++;
+    }
+    return { desde, unicos, nuevos, vuelven: unicos - nuevos };
+  }
+
   obtener(id) { return this.items.get(id) || null; }
 
   olvidar(id) {

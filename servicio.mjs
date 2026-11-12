@@ -382,7 +382,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
     const v = hallado
       ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, meta)
       : visitantes.nuevo(h, meta);
-    r.id = v.id; r.nombre = v.alias; r.veces = v.veces;
+    r.id = v.id; r.nombre = Visitantes.rotulo(v); r.veces = v.veces;
   }
 
   const item = identificaciones?.agregar({
@@ -1187,7 +1187,10 @@ http.createServer(async (req, res) => {
   // --- Visitantes: personas sin nombre que el sistema reconoce -----------
   if (ruta === '/api/v1/visitantes' && req.method === 'GET') {
     if (!visitantes) return json(res, { activo: false, visitantes: [] });
+    // «Hoy» en la hora de la máquina, que es la del local.
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
     return json(res, { activo: true, dias: visitantes.dias,
+                       hoy: visitantes.resumen(hoy.toISOString()),
                        visitantes: visitantes.listar(Math.min(300, Number(url.searchParams.get('n')) || 60)) });
   }
 
@@ -1221,6 +1224,21 @@ http.createServer(async (req, res) => {
       emitir({ tipo: 'persona_registrada', persona: pid, personaNombre: n, origen: 'visitante' });
       log(`${v.alias} guardado como «${n}» (${p.tomas} tomas)`);
       return json(res, { ok: true, persona: p });
+    } catch (e) { return json(res, { error: e.message }, 400); }
+  }
+
+  if (mvis && !mvis[2] && req.method === 'PUT') {
+    if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    try {
+      const { etiqueta } = JSON.parse(await leerCuerpo(req));
+      const v = visitantes.etiquetar(mvis[1], etiqueta);
+      if (!v) return json(res, { error: 'visitante no encontrado' }, 404);
+      // Quien esté ahora en cámara con ese número muestra la etiqueta nueva.
+      const rot = Visitantes.rotulo(v);
+      for (const e of camaras.values())
+        for (const [k, x] of e.ident)
+          if (x.tipo === 'visitante' && x.id === v.id) { x.nombre = rot; e.identidades.set(k, rot); }
+      return json(res, { ok: true, visitante: v });
     } catch (e) { return json(res, { error: e.message }, 400); }
   }
 
