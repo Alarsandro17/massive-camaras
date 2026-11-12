@@ -1693,6 +1693,7 @@ async function cargarVisitantes(lista) {
           <div class="acc">
             <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
             <button data-clip ${v.clip || v.captura ? '' : 'disabled'}>Ver clip</button>
+            <button data-unir>Es el mismo que…</button>
             <button data-olvidar>Olvidar</button>
           </div>
         </div>
@@ -1701,6 +1702,7 @@ async function cargarVisitantes(lista) {
       const id = fila.dataset.vis;
       fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
+      fila.querySelector('[data-unir]').addEventListener('click', () => unirVisitante(id));
       fila.querySelector('[data-clip]').addEventListener('click', () => {
         const v = visitantesLista.find(x => x.id === id);
         verTramo({ ...v, ts: v.ultima, candidato: { nombre: v.alias } });
@@ -1743,6 +1745,28 @@ async function cargarResumenVisitantes() {
     if (identFiltro === 'visitantes')
       $('#identNota').textContent = `Hoy: ${d.hoy.unicos} visitante${d.hoy.unicos === 1 ? '' : 's'}`;
   } catch { $('#pieVisitantes').textContent = 'sin conexión con el aparato'; }
+}
+
+/**
+ * El sistema creyó que eran dos personas y es una: se juntan. Las tomas del
+ * repetido pasan al otro, que desde entonces la reconoce también así.
+ */
+async function unirVisitante(id) {
+  const v = visitantesLista.find(x => x.id === id);
+  const otros = visitantesLista.filter(x => x.id !== id);
+  if (!otros.length) return alert('No hay otro visitante con quien juntarlo.');
+  // Por defecto, el más antiguo: suele ser el «original».
+  const sug = [...otros].sort((a, b) => Date.parse(a.primera) - Date.parse(b.primera))[0];
+  const txt = prompt(`${v?.alias || id} es en realidad el visitante número…\n(${otros.map(x => x.numero).join(', ')})`, sug.numero);
+  if (txt === null) return;
+  const dest = otros.find(x => String(x.numero) === String(txt).trim().replace(/^v/i, ''));
+  if (!dest) return alert('Ese número no está en la lista.');
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/unir`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: dest.id }) });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  cargarIdentificaciones(); cargarResumenVisitantes();
 }
 
 async function olvidarVisitante(id) {

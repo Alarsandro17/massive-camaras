@@ -30,9 +30,9 @@ export class Visitantes {
    * @param {object} op
    * @param {number} op.dias      se olvida a quien no vuelve en estos días (def. 14)
    * @param {number} op.maximo    visitantes que se conservan como mucho (def. 500)
-   * @param {number} op.tomasMax  huellas por visitante (def. 5)
+   * @param {number} op.tomasMax  huellas por visitante (def. 12: de frente, de lado, con más y menos luz)
    */
-  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 5, segVisita = 300 } = {}) {
+  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300 } = {}) {
     // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
     // Sin esto, cada vez que el rastreador perdía a la persona un instante (al
     // agacharse, contra un fondo oscuro) sumaba una visita: medido, 23 en un rato.
@@ -173,6 +173,34 @@ export class Visitantes {
       if (Date.parse(v.primera) >= t) nuevos++;
     }
     return { desde, unicos, nuevos, vuelven: unicos - nuevos };
+  }
+
+  /**
+   * `origen` era en realidad `destino` (lo dice alguien desde el panel): sus
+   * tomas pasan a `destino`, que así aprende a reconocer esa cara también en
+   * esas condiciones, y `origen` desaparece.
+   */
+  unir(origenId, destinoId) {
+    const o = this.items.get(origenId), d = this.items.get(destinoId);
+    if (!o || !d || o === d) return null;
+    d.huellas.push(...o.huellas);
+    // Si sobran, se quitan las más redundantes (las que más se parecen a otra).
+    while (d.huellas.length > this.tomasMax) {
+      let peor = 0, max = -2;
+      for (let i = 0; i < d.huellas.length; i++)
+        for (let j = 0; j < d.huellas.length; j++)
+          if (i !== j) { const s = coseno(d.huellas[i], d.huellas[j]); if (s > max) { max = s; peor = i; } }
+      d.huellas.splice(peor, 1);
+    }
+    if (Date.parse(o.primera) < Date.parse(d.primera)) d.primera = o.primera;
+    if (Date.parse(o.ultima) > Date.parse(d.ultima)) {
+      d.ultima = o.ultima; d.captura = o.captura ?? d.captura; d.clip = o.clip ?? d.clip; d.camara = o.camara ?? d.camara;
+    }
+    if (!d.cara || (o.caraTam ?? 0) > (d.caraTam ?? 0) * 1.3) { d.cara = o.cara ?? d.cara; d.caraTam = o.caraTam ?? d.caraTam; }
+    if (!d.etiqueta && o.etiqueta) d.etiqueta = o.etiqueta;
+    this.items.delete(origenId);
+    this._guardar();
+    return publico(d);
   }
 
   obtener(id) { return this.items.get(id) || null; }

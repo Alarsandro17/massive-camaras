@@ -26,6 +26,7 @@ import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
+import { calidadCara } from './reconocimiento/calidad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
@@ -88,6 +89,9 @@ if (identificaciones && visitantes) {
 // Ancho mínimo de la cara (px, en el letterbox de 640) para identificar. Con
 // menos, la huella es floja y confunde a unos con otros.
 const CARA_MIN = cfgRostros.caraMin ?? 40;
+// Cada cuánto se vuelve a mirar a alguien cuya cara aún no sirve.
+const MS_REINTENTO = 1500;
+const DEPURAR_CALIDAD = !!cfgRostros.depurarCalidad;
 
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
@@ -368,6 +372,16 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
   }
   if (!r && visitantes) {
     hallado = visitantes.buscar(h, cfgRostros.umbralVisitante ?? umbral);
+    // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
+    // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
+    // espera a la siguiente (la pista se vuelve a mirar en un momento).
+    if (!hallado) {
+      const q = calidadCara(est.lb, LADO, cara, cfgRostros.calidad);
+      if (!q.ok) {
+        if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} sin identificar todavía (${q.motivos.join(', ')}; luz ${q.brillo}, nitidez ${q.nitidez}, frontal ${q.frontal})`);
+        return { tipo: 'espera' };
+      }
+    }
     r = { tipo: 'visitante', estado: 'visitante', nuevo: !hallado, similitud: hallado?.similitud ?? null };
   }
   if (!r) return null;
@@ -649,13 +663,15 @@ function arrancarCamara(c) {
             if (registro || visitantes) {
               for (const p of pistas) {
                 const ya = est.ident.get(p.id);
-                if (ya && ya.tipo !== 'nada') { await mejorarToma(est, c, p, ya, caras); continue; }
-                if (ya || p.objeto || p.score < (c.umbral ?? 0.5)) continue;
+                if (ya && ya.tipo !== 'nada' && ya.tipo !== 'espera') { await mejorarToma(est, c, p, ya, caras); continue; }
+                if (ya && !(ya.tipo === 'espera' && Date.now() >= ya.hasta)) continue;
+                if (p.objeto || p.score < (c.umbral ?? 0.5)) continue;
                 const cara = caras.find(f => f.caja.w >= CARA_MIN &&
                                              centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
                 if (!cara) continue;
                 const r = await identificarPista(est, c, p, cara, frame, pistas);
                 if (!r) est.ident.set(p.id, { tipo: 'nada' });   // no reintentar en cada pasada
+                else if (r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + MS_REINTENTO });
               }
             }
           }
@@ -1212,6 +1228,23 @@ http.createServer(async (req, res) => {
   }
 
   const mvis = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)(\/guardar)?$/);
+  const munir = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/unir$/);
+  // «Es el mismo que…»: une un visitante con otro desde el panel.
+  if (munir && req.method === 'POST') {
+    if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    try {
+      const { con } = JSON.parse(await leerCuerpo(req));
+      const d = visitantes.unir(munir[1], String(con || ''));
+      if (!d) return json(res, { error: 'no se encontró alguno de los dos visitantes' }, 404);
+      const rot = Visitantes.rotulo(d);
+      const n = identificaciones?.reasignar(munir[1], d.id, rot) ?? 0;
+      for (const e of camaras.values())
+        for (const [k, x] of e.ident)
+          if (x.tipo === 'visitante' && (x.id === munir[1] || x.id === d.id)) { x.id = d.id; x.nombre = rot; e.identidades.set(k, rot); }
+      log(`visitante ${munir[1]} unido a ${d.id} (${d.tomas} tomas, ${n} entrada(s) de historial)`);
+      return json(res, { ok: true, visitante: d });
+    } catch (e) { return json(res, { error: e.message }, 400); }
+  }
   // Guardar el rostro: el visitante pasa a ser una persona registrada, con
   // todas sus huellas como tomas, y desde entonces se le reconoce por su nombre.
   if (mvis && mvis[2] && req.method === 'POST') {

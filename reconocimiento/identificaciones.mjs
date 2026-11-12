@@ -106,6 +106,15 @@ export class Identificaciones {
     return antes - this.items.length;
   }
 
+  /** Las entradas de `de` pasan a ser de otro candidato (al unir visitantes). */
+  reasignar(de, a, nombre) {
+    let n = 0;
+    for (const i of this.items)
+      if (i.candidato?.id === de) { i.candidato = { id: a, nombre }; n++; }
+    if (n) this._guardar();
+    return n;
+  }
+
   /** La entrada más reciente de alguien, o null. */
   ultimaDe(candidatoId) {
     for (let k = this.items.length - 1; k >= 0; k--)
