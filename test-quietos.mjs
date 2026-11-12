@@ -12,7 +12,7 @@
 // Un filtro que quita la ropa pero también al que trabaja sentado es peor que
 // no tener filtro.
 
-import { Tracker } from './tracker.mjs';
+import { Tracker, suprimirDuplicados } from './tracker.mjs';
 
 let fallos = 0;
 const ok = (c, t, x = '') => { console.log(`  ${c ? 'OK   ' : 'FALLA'} ${t}${x ? '  ' + x : ''}`); if (!c) fallos++; };
@@ -124,6 +124,44 @@ console.log('\nLímite conocido y a propósito');
     caja: f => ({ x: 300 + tiembla(f), y: 200, w: 80, h: 150 }),
   });
   ok(afinado.ultimo.objetos === 0, 'bajando scoreMin a 0,45 esa misma persona sí cuenta');
+}
+
+console.log('\nDuplicados de una misma persona (caso medido: persona sentada en penumbra)');
+{
+  // Las 4 cajas reales, en proporción del cuadro 640x360: ancha con sofá, torso, intermedia, estrecha.
+  const W = 640, H = 360;
+  const caja = (cx, cy, w, h) => ({ x: (cx - w / 2) * W, y: (cy - h / 2) * H, w: w * W, h: h * H });
+  const dets = [
+    { score: 0.78, caja: caja(0.57, 0.56, 0.57, 0.66) },
+    { score: 0.79, caja: caja(0.62, 0.64, 0.19, 0.52) },
+    { score: 0.66, caja: caja(0.56, 0.66, 0.42, 0.66) },
+    { score: 0.74, caja: caja(0.59, 0.66, 0.21, 0.66) },
+  ];
+  const q = suprimirDuplicados(dets);
+  ok(q.length === 1, 'las 4 cajas de la misma persona quedan en 1', `quedan=${q.length}`);
+  ok(q[0].score === 0.79, 'se queda la de más confianza');
+
+  const dos = suprimirDuplicados([
+    { score: 0.8, caja: { x: 100, y: 100, w: 80, h: 200 } },
+    { score: 0.7, caja: { x: 200, y: 100, w: 80, h: 200 } },
+  ]);
+  ok(dos.length === 2, 'dos personas lado a lado siguen siendo dos');
+
+  const cruce = suprimirDuplicados([
+    { score: 0.8, caja: { x: 100, y: 100, w: 80, h: 200 } },
+    { score: 0.7, caja: { x: 150, y: 110, w: 80, h: 200 } },
+  ]);
+  ok(cruce.length === 2, 'dos personas que se cruzan con medio cuerpo solapado siguen siendo dos');
+
+  // Con el rastreador entero: 10 s de esas 4 cajas → 1 pista.
+  const t = new Tracker({ alto: 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2 });
+  let pistas = [];
+  for (let f = 0; f < 50; f++) pistas = t.actualizar(dets.map(d => ({ ...d, caja: { ...d.caja } })), 0.2);
+  ok(pistas.length === 1, 'el rastreador abre una sola pista', `pistas=${pistas.length}`);
+  const sin = new Tracker({ alto: 0.5, bajo: 0.2, iouMin: 0.15, segPerdido: 2, duplicados: null });
+  let p2 = [];
+  for (let f = 0; f < 50; f++) p2 = sin.actualizar(dets.map(d => ({ ...d, caja: { ...d.caja } })), 0.2);
+  ok(p2.length > 1, 'sin el filtro se reproduce el fallo medido', `pistas=${p2.length}`);
 }
 
 console.log(fallos ? `\n${fallos} comprobación(es) fallaron.\n` : '\nTodo bien.\n');

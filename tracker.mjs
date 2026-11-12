@@ -28,6 +28,41 @@ function iou(a, b) {
 const centro = c => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
 
 /**
+ * Quita las detecciones repetidas de una misma persona.
+ *
+ * POR QUÉ. RT-DETR se anuncia sin supresión de no-máximos, y con confianza alta
+ * es verdad. Pero el rastreador escucha también las detecciones flojas (desde
+ * 0,2), y ahí el modelo da varias cajas para la misma persona: una ancha que
+ * abarca el sofá, otra estrecha del torso, otra intermedia. Medido con una
+ * persona sentada en penumbra: 4 pistas con el centro en el mismo punto y el
+ * panel diciendo «4 personas».
+ *
+ * El IoU no las caza: una caja estrecha dentro de una ancha se solapa poco en
+ * proporción a la suma de las dos. Lo que las delata es la CONTENCIÓN: cuánto
+ * de la caja pequeña cae dentro de la grande.
+ *
+ * Se queda la de más confianza. Riesgo aceptado: dos personas, una casi
+ * entera detrás de otra, pueden quedar en una; para eso el umbral es alto.
+ */
+export function suprimirDuplicados(dets, { iouMax = 0.5, contencionMax = 0.8 } = {}) {
+  const orden = [...dets].sort((a, b) => b.score - a.score);
+  const quedan = [];
+  for (const d of orden) {
+    const repetida = quedan.some(k => {
+      const x1 = Math.max(d.caja.x, k.caja.x), y1 = Math.max(d.caja.y, k.caja.y);
+      const x2 = Math.min(d.caja.x + d.caja.w, k.caja.x + k.caja.w);
+      const y2 = Math.min(d.caja.y + d.caja.h, k.caja.y + k.caja.h);
+      const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      if (!inter) return false;
+      const menor = Math.min(d.caja.w * d.caja.h, k.caja.w * k.caja.h);
+      return inter / menor >= contencionMax || iou(d.caja, k.caja) >= iouMax;
+    });
+    if (!repetida) quedan.push(d);
+  }
+  return quedan;
+}
+
+/**
  * Punto por el que se cuenta un cruce: los pies, no el centro de la caja.
  *
  * POR QUÉ. El detector no siempre dibuja a la persona entera. A veces, el
@@ -109,6 +144,9 @@ export class Tracker {
     this.segQuieto = op.segQuieto ?? 3;
     this.scoreQuieto = op.scoreQuieto ?? 0.6;
     this.objetos = 0;         // cuántas pistas se están dando por objeto ahora
+    // Duplicados: ver suprimirDuplicados. null lo apaga.
+    this.duplicados = op.duplicados === null ? null
+      : { iouMax: 0.5, contencionMax: 0.8, ...(op.duplicados || {}) };
     this.pistas = [];
     this.memoria = [];        // pistas retiradas que aún podrían volver
     this.resucitadas = 0;     // cuántas veces evitamos inventar una persona
@@ -121,6 +159,7 @@ export class Tracker {
    * @returns {Array} pistas confirmadas [{id, caja, score, estela}]
    */
   actualizar(dets, dt) {
+    if (this.duplicados) dets = suprimirDuplicados(dets, this.duplicados);
     // 1. Predicción: mueve cada caja según su velocidad. A pocos FPS esto es
     //    lo que mantiene el solape, porque la persona se desplaza bastante
     //    entre una inferencia y la siguiente.
