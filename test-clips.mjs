@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Clips } from './clips.mjs';
+import { Clips, moda } from './clips.mjs';
 
 const AQUI = path.dirname(new URL(import.meta.url).pathname.slice(1));
 const FFMPEG = path.join(AQUI, 'ffmpeg.exe');
@@ -94,8 +94,10 @@ ok(clipsPasillo.length === 1, 'la misma persona quieta da UN clip, no uno cada 1
 ok(clipsPasillo.every(x => x.motivo === 'tope'), 'se cierra por tope de duración');
 
 const otraPersona = [...conGente, { id: 2, caja: { x: 200, y: 10, w: 50, h: 100 } }];
-for (let i = 0; i < 3; i++) c.frame('pasillo', frame(500 + i), otraPersona, { nombre: 'Pasillo' });
-ok(!!c.porCamara.get('pasillo').ff, 'si aparece alguien nuevo, se vuelve a grabar');
+for (let i = 0; i < 2; i++) c.frame('pasillo', frame(490 + i), otraPersona, { nombre: 'Pasillo' });
+ok(!c.porCamara.get('pasillo').ff, 'un parpadeo de 2 personas durante la pausa NO abre otro clip');
+for (let i = 0; i < 6; i++) c.frame('pasillo', frame(500 + i), otraPersona, { nombre: 'Pasillo' });
+ok(!!c.porCamara.get('pasillo').ff, 'si aparece alguien más y se queda, se vuelve a grabar');
 for (let i = 0; i < 60; i++) c.frame('pasillo', frame(510 + i), otraPersona, { nombre: 'Pasillo' });
 
 for (let i = 0; i < 10; i++) c.frame('pasillo', frame(600 + i), [], { nombre: 'Pasillo' });
@@ -103,6 +105,24 @@ for (let i = 0; i < 3; i++) c.frame('pasillo', frame(620 + i), conGente, { nombr
 ok(!!c.porCamara.get('pasillo').ff, 'si la escena se vacía y vuelve la misma persona, se graba');
 ok(c.porCamara.get('pasillo').anillo.length <= 10,
    'la memoria no crece con la duración del episodio');
+
+// --- 4b. caso medido: una persona en el sofá con parpadeos del rastreador --
+// Cada 10 fotogramas aparecen 2 cajas un instante (al levantar los brazos), y
+// el número de pista cambia aunque sea la misma persona.
+{
+  const una = id => [{ id, caja: { x: 300, y: 100, w: 120, h: 180 } }];
+  const dos = id => [...una(id), { id: id + 1000, caja: { x: 320, y: 90, w: 60, h: 90 } }];
+  for (let i = 0; i < 52; i++) c.frame('sofa', frame(700 + i), i % 10 === 5 ? dos(7) : una(7), { nombre: 'Sofá' });
+  const cs = c.listar(99, 'sofa');
+  ok(cs.length === 1 && cs[0].personas === 1, 'el clip dice «1 persona», no el máximo de un parpadeo',
+     `personas=${cs[0]?.personas} max=${cs[0]?.maxPersonas}`);
+  ok(cs[0]?.maxPersonas === 2, 'el máximo se sigue guardando aparte');
+  for (let i = 0; i < 40; i++) c.frame('sofa', frame(800 + i), una(55 + Math.floor(i / 8)), { nombre: 'Sofá' });
+  ok(!c.porCamara.get('sofa').ff && c.listar(99, 'sofa').length === 1,
+     'la misma cantidad de gente con otros números de pista no abre otro clip');
+}
+ok(moda(new Map([[1, 40], [2, 5]])) === 1 && moda(new Map([[1, 5], [2, 5]])) === 1 && moda(new Map()) === null,
+   'moda: la cantidad más frecuente; ante empate, la menor');
 
 // --- 5. apagar no deja mp4 a medias --------------------------------------
 c.frame('salon', frame(1), conGente, { nombre: 'Salón' });

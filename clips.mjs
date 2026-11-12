@@ -33,6 +33,13 @@ import { Almacen } from './almacen.mjs';
 
 const LADO = 640;
 
+/** La cantidad de personas que más fotogramas duró (ante empate, la menor). */
+export function moda(conteos) {
+  let mejor = null, n = -1;
+  for (const [k, v] of [...conteos].sort((a, b) => a[0] - b[0])) if (v > n) { mejor = k; n = v; }
+  return mejor;
+}
+
 export class Clips extends Almacen {
   /**
    * @param {object} op
@@ -79,8 +86,13 @@ export class Clips extends Almacen {
         // pausa no se abre otro hasta que aparezca alguien NUEVO, o hasta que
         // la escena se quede vacía y vuelva alguien.
         enPausa: false,
-        conocidas: new Set(),
+        personasPausa: 0,  // cuánta gente había al pausar
         vacioPausa: 0,
+        // Cuántos fotogramas con 1, 2, 3… personas. El clip anota la cantidad
+        // MÁS FRECUENTE, no el máximo: un parpadeo del rastreador (dos cajas
+        // un instante para la misma persona, al levantar los brazos) hacía
+        // que casi todos los clips de una persona dijeran «2 personas».
+        conteos: new Map(),
       });
     }
     return this.porCamara.get(camaraId);
@@ -108,13 +120,17 @@ export class Clips extends Almacen {
       if (e.enPausa) {
         if (!hayGente) {
           // La escena se vació un rato: lo siguiente que pase es nuevo.
-          if (++e.vacioPausa >= Math.round(this.rematSeg * this.fps)) { e.enPausa = false; e.conocidas.clear(); }
+          if (++e.vacioPausa >= Math.round(this.rematSeg * this.fps)) e.enPausa = false;
           return;
         }
         e.vacioPausa = 0;
-        const nueva = pistas.some(p => !e.conocidas.has(p.id));
-        if (!nueva) return;            // las mismas personas de antes: no se repite
-        e.enPausa = false;
+        // Solo si hay MÁS gente que al pausar. Por número de pista no vale:
+        // el rastreador cambia el número de la misma persona cada vez que la
+        // pierde un instante, y se abría un clip igual al anterior.
+        // Y durante al menos un segundo seguido: un parpadeo de 2 no basta.
+        e.masGente = pistas.length > e.personasPausa ? (e.masGente || 0) + 1 : 0;
+        if (e.masGente < Math.max(1, Math.round(this.fps))) return;
+        e.enPausa = false; e.masGente = 0;
       }
 
       if (hayGente) this._abrir(camaraId, e, meta);
@@ -125,6 +141,7 @@ export class Clips extends Almacen {
     this._volcar(e, rgb);
     e.frames++;
     e.maxPersonas = Math.max(e.maxPersonas, pistas.length);
+    if (pistas.length) e.conteos.set(pistas.length, (e.conteos.get(pistas.length) || 0) + 1);
     for (const p of pistas) e.pistas.add(p.id);
 
     e.sinGente = hayGente ? 0 : e.sinGente + 1;
@@ -144,6 +161,7 @@ export class Clips extends Almacen {
     e.frames = 0;
     e.sinGente = 0;
     e.maxPersonas = 0;
+    e.conteos = new Map();
     e.pistas = new Set();
     e.nombre = meta.nombre;
 
@@ -184,7 +202,8 @@ export class Clips extends Almacen {
       archivo, ts: e.desde,
       camara: camaraId, nombre: e.nombre,
       segundos: +(e.frames / this.fps).toFixed(1),
-      personas: e.maxPersonas,
+      personas: moda(e.conteos) ?? e.maxPersonas,
+      maxPersonas: e.maxPersonas,
       pistas: [...e.pistas],
       motivo,
       listo: false,        // pasa a true cuando ffmpeg cierra el fichero
@@ -192,7 +211,7 @@ export class Clips extends Almacen {
 
     e.ff = null; e.archivo = null; e.frames = 0; e.sinGente = 0;
     // Cerró por tope con gente delante: pausa hasta que cambie algo.
-    if (motivo === 'tope') { e.enPausa = true; e.conocidas = new Set(e.pistas); e.vacioPausa = 0; }
+    if (motivo === 'tope') { e.enPausa = true; e.personasPausa = moda(e.conteos) ?? e.maxPersonas; e.vacioPausa = 0; }
 
     this.anotar(entrada);
 
