@@ -18,7 +18,7 @@
 export function calidadCara(rgb, lado, cara, lim = {}) {
   const {
     scoreMin = 0.8,     // YuNet duda cuando hay una mano o pelo delante
-    anchoMin = 55,      // px en el letterbox de 640
+    anchoMin = 42,      // px en el letterbox de 640 (medido: a 2-3 m, ~45-50)
     frontalMin = 0.55,  // 1 = de frente, 0 = de perfil
     brilloMin = 55,     // luma media 0-255 dentro de la cara
     nitidezMin = 25,    // varianza del laplaciano: baja = movida o desenfocada
