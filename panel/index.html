@@ -199,6 +199,11 @@
   .grab-linea .rec { background: var(--grab-rec); top: 16px; bottom: 16px; }
   .grab-linea .gente { background: var(--grab-gente); top: 8px; bottom: 8px; min-width: 2px; border-radius: 2px; }
   .grab-linea .vis { background: var(--grab-vis); top: 2px; height: 6px; min-width: 3px; border-radius: 3px; }
+  .grab-sel { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--borde); background: var(--superficie, #fff); color: inherit; max-width: 60vw; }
+  .grab-zoom { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--tinta-2); margin-bottom: 6px; }
+  .grab-zoom button { font-size: 12px; padding: 3px 9px; }
+  .grab-zoom button.activo { background: var(--acento, #2f6fdb); color: #fff; border-color: transparent; }
+  .grab-linea.arrastrando { cursor: grabbing; }
   .grab-cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--tinta, #111); pointer-events: none; }
   .grab-eje { position: relative; height: 18px; font-size: 11px; color: var(--tinta-3); }
   .grab-eje span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
@@ -547,11 +552,21 @@
       <div class="titulo-fila">
         <h2>Grabación · últimas 24 h</h2>
         <span class="crece"></span>
-        <select id="grabCam" aria-label="Cámara"></select>
+        <select id="grabCam" aria-label="Cámara" class="grab-sel"></select>
       </div>
       <video id="grabVideo" class="grab-video" controls muted playsinline disablepictureinpicture></video>
       <div id="grabHora" class="grab-hora">Toca la línea de tiempo para ver ese momento.</div>
-      <div id="grabLinea" class="grab-linea" title="Toca para ir a ese momento">
+      <div class="grab-zoom">
+        <span>Ver:</span>
+        <button data-span="86400">24 h</button>
+        <button data-span="21600">6 h</button>
+        <button data-span="3600">1 h</button>
+        <button data-span="600">10 min</button>
+        <button data-span="60">1 min</button>
+        <span class="crece"></span>
+        <small id="grabRango"></small>
+      </div>
+      <div id="grabLinea" class="grab-linea" title="Toca para ir a ese momento · rueda para acercar · arrastra para moverte">
         <div id="grabCapas"></div>
         <div id="grabCursor" class="grab-cursor oculto"></div>
       </div>
@@ -1810,19 +1825,38 @@ async function unirVisitante(id) {
    visitante elegido, para saltar directo a ellos en vez de buscar a ciegas.
    ========================================================================== */
 const grab = { cam: null, desde: 0, ahora: 0, rec: [], tramos: [], vis: [], visId: null, t0: null, base: '' };
-const pctT = t => Math.max(0, Math.min(100, (t - grab.desde) / (grab.ahora - grab.desde) * 100));
+// Ventana visible de la línea: por defecto las 24 h; con zoom, un trozo.
+grab.vI = null; grab.vF = null;
+const vI = () => grab.vI ?? grab.desde, vF = () => grab.vF ?? grab.ahora;
+const pctT = t => Math.max(0, Math.min(100, (t - vI()) / (vF() - vI()) * 100));
+/** Pone la ventana en `span` segundos centrada en `centro` (ms), sin salirse de las 24 h. */
+function ventana(span, centro) {
+  const total = grab.ahora - grab.desde;
+  const s = Math.min(total, Math.max(30000, span * 1000));
+  if (s >= total) { grab.vI = grab.vF = null; }
+  else {
+    let i = centro - s / 2;
+    i = Math.max(grab.desde, Math.min(grab.ahora - s, i));
+    grab.vI = i; grab.vF = i + s;
+  }
+  pintarLinea();
+}
+const tCursor = () => grab.t0 != null ? grab.t0 + ($('#grabVideo').currentTime || 0) * 1000 : null;
 
 async function cargarGrabacion() {
   if (DEMO) { $('#grabHora').textContent = 'En modo demostración no hay grabación.'; return; }
   const sel = $('#grabCam');
   try {
-    if (!sel.options.length) {
+    {
+      // Todas las cámaras registradas; las que funcionan primero y las caídas
+      // marcadas (su grabación de antes de caerse se puede seguir viendo).
       const d = await (await fetch(`${APARATO_BASE}/api/v1/camaras`, { cache: 'no-store' })).json();
-      sel.innerHTML = (d.camaras || []).map(c => `<option value="${esc(c.id)}">${esc(c.nombre || c.id)}</option>`).join('');
-      // Por defecto, la primera que esté funcionando (no una caída).
-      const viva = (d.camaras || []).find(c => c.estado !== 'caida');
-      if (viva) sel.value = viva.id;
-      sel.onchange = () => { grab.cam = sel.value; cargarGrabacion(); };
+      const cams = (d.camaras || []).slice().sort((a, b) => (a.estado === 'caida') - (b.estado === 'caida'));
+      const antes = sel.value;
+      sel.innerHTML = cams.map(c => `<option value="${esc(c.id)}">${c.estado === 'caida' ? '○' : '●'} ${esc(c.nombre || c.id)}${c.estado === 'caida' ? ' · sin señal' : ''}</option>`).join('');
+      if (antes && cams.some(c => c.id === antes)) sel.value = antes;
+      else if (cams.length) sel.value = cams[0].id;
+      sel.onchange = () => { grab.cam = sel.value; grab.t0 = null; grab.vI = grab.vF = null; grab.vis = []; cargarGrabacion(); };
     }
     grab.cam = sel.value;
     if (!grab.cam) return;
@@ -1845,13 +1879,21 @@ function pintarLinea() {
     grab.rec.map(x => seg('rec', x, 'grabado')).join('') +
     grab.tramos.map(x => seg('gente', x, `${horaCorta(new Date(x.ini).toISOString())} · ${x.max} persona${x.max === 1 ? '' : 's'}`)).join('') +
     grab.vis.filter(x => x.camara === grab.cam).map(x => seg('vis', x, horaCorta(new Date(x.ini).toISOString()))).join('');
-  // Eje: una marca cada 3 horas.
+  // Eje: el paso se elige para que salgan unas 6-10 marcas a cualquier zoom.
+  const span = vF() - vI();
+  const pasos = [10e3, 30e3, 60e3, 120e3, 300e3, 600e3, 1800e3, 3600e3, 3 * 3600e3];
+  const paso = pasos.find(p => span / p <= 10) || pasos[pasos.length - 1];
+  const off = new Date().getTimezoneOffset() * 60000;   // marcas en hora local redonda
   const eje = [];
-  const p = new Date(grab.desde); p.setMinutes(0, 0, 0); p.setHours(p.getHours() + 1);
-  for (let t = p.getTime(); t <= grab.ahora; t += 3600000)
-    if (new Date(t).getHours() % 3 === 0)
-      eje.push(`<span style="left:${pctT(t)}%">${String(new Date(t).getHours()).padStart(2, '0')}:00</span>`);
+  for (let t = Math.ceil((vI() - off) / paso) * paso + off; t <= vF(); t += paso) {
+    const d = new Date(t), hh = String(d.getHours()).padStart(2, '0'), mm = String(d.getMinutes()).padStart(2, '0');
+    eje.push(`<span style="left:${pctT(t)}%">${hh}:${mm}${paso < 60e3 ? ':' + String(d.getSeconds()).padStart(2, '0') : ''}</span>`);
+  }
   $('#grabEje').innerHTML = eje.join('');
+  const fmt = t => new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: span < 600e3 ? '2-digit' : undefined });
+  $('#grabRango').textContent = grab.vI == null ? 'últimas 24 h' : `${fmt(vI())} – ${fmt(vF())}`;
+  document.querySelectorAll('.grab-zoom [data-span]').forEach(b =>
+    b.classList.toggle('activo', Math.abs(+b.dataset.span * 1000 - span) < 2000 || (grab.vI == null && b.dataset.span === '86400')));
   if (!grab.rec.length) $('#grabHora').textContent = 'Todavía no hay vídeo grabado de esta cámara (empieza a grabar al arrancar el servicio).';
   moverCursor();
 }
@@ -1882,15 +1924,68 @@ function reproducirEn(t) {
   moverCursor();
 }
 
-$('#grabLinea')?.addEventListener('click', e => {
+// Arrastrar mueve la ventana; un toque sin arrastrar reproduce ese momento.
+{
+  const L = $('#grabLinea');
+  let arr = null;
+  L?.addEventListener('pointerdown', e => {
+    if (!grab.ahora) return;
+    arr = { x: e.clientX, i: vI(), f: vF(), movio: false };
+    L.setPointerCapture(e.pointerId);
+  });
+  L?.addEventListener('pointermove', e => {
+    if (!arr) return;
+    const dx = e.clientX - arr.x;
+    if (Math.abs(dx) > 4) arr.movio = true;
+    if (!arr.movio || grab.vI == null) return;   // sin zoom no hay a dónde mover
+    L.classList.add('arrastrando');
+    const ms = -dx / L.getBoundingClientRect().width * (arr.f - arr.i);
+    const s = arr.f - arr.i;
+    grab.vI = Math.max(grab.desde, Math.min(grab.ahora - s, arr.i + ms));
+    grab.vF = grab.vI + s;
+    pintarLinea();
+  });
+  L?.addEventListener('pointerup', e => {
+    const a = arr; arr = null; L.classList.remove('arrastrando');
+    if (a && !a.movio) tocarLinea(e);
+  });
+  // Rueda: acerca o aleja alrededor del punto donde está el ratón.
+  L?.addEventListener('wheel', e => {
+    if (!grab.ahora) return;
+    e.preventDefault();
+    const r = L.getBoundingClientRect();
+    if (!r.width) return;
+    const t = vI() + (e.clientX - r.left) / r.width * (vF() - vI());
+    const f = e.deltaY > 0 ? 1.5 : 1 / 1.5;
+    const s = (vF() - vI()) * f;
+    const frac = (t - vI()) / (vF() - vI());
+    const total = grab.ahora - grab.desde;
+    if (s >= total) { grab.vI = grab.vF = null; return pintarLinea(); }
+    const ns = Math.max(30000, s);
+    grab.vI = Math.max(grab.desde, Math.min(grab.ahora - ns, t - frac * ns));
+    grab.vF = grab.vI + ns;
+    pintarLinea();
+  }, { passive: false });
+}
+document.querySelectorAll('.grab-zoom [data-span]').forEach(b => b.addEventListener('click', () => {
+  if (!grab.ahora) return;
+  // Se acerca alrededor de lo que se está viendo; si no se ve nada, del último tramo con gente.
+  const c = tCursor() ?? (grab.tramos.length ? grab.tramos[grab.tramos.length - 1].ini : grab.ahora);
+  ventana(+b.dataset.span, c);
+}));
+
+function tocarLinea(e) {
   if (!grab.cam || !grab.ahora) return;          // aún no cargó
-  const r = e.currentTarget.getBoundingClientRect();
-  const t = grab.desde + (e.clientX - r.left) / r.width * (grab.ahora - grab.desde);
+  const r = $('#grabLinea').getBoundingClientRect();
+  if (!r.width) return;
+  const t = vI() + (e.clientX - r.left) / r.width * (vF() - vI());
   // Tocar justo antes o al principio de un tramo con personas empieza 3 s
   // antes de él: el dedo no acierta al segundo en una línea de 24 h.
-  const cerca = grab.tramos.find(x => t >= x.ini - 60000 && t <= x.ini + 5000);
+  // Con zoom se acierta: el margen se encoge con la ventana.
+  const marg = Math.min(60000, (vF() - vI()) / 60);
+  const cerca = grab.tramos.find(x => t >= x.ini - marg && t <= x.ini + marg / 12);
   reproducirEn(cerca ? cerca.ini - 3000 : t);
-});
+}
 $('#grabVideo')?.addEventListener('timeupdate', moverCursor);
 function saltarTramo(dir) {
   const ahora = grab.t0 != null ? grab.t0 + ($('#grabVideo').currentTime || 0) * 1000 : grab.ahora;
