@@ -27,6 +27,7 @@ import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
+import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
@@ -201,6 +202,10 @@ const clips = cfgClips.activo ? new Clips({
 // ningún reproductor los abre.
 if (clips) for (const s of ['SIGINT', 'SIGTERM'])
   process.on(s, () => { clips.cerrarTodo(); setTimeout(() => process.exit(0), 800); });
+
+// --- actividad: tramos con gente, para la línea de tiempo de la grabación ---
+const actividad = new Actividad(path.join(AQUI, 'grabaciones', 'actividad.json'));
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => actividad.cerrarTodo());
 
 // --- capa nube (opcional: si no hay config, todo sigue funcionando local) ---
 const nube = new Nube(cfg.supabase || {});
@@ -611,6 +616,9 @@ function arrancarCamara(c) {
           // Firme = confianza suficiente Y no es un objeto quieto. Los objetos ni
           // se cuentan, ni disparan un clip, ni pueden dar un cruce.
           const firmes = pistas.filter(p => p.score >= (c.umbral ?? 0.5) && !p.objeto);
+          actividad.observar(c.id, firmes.length);
+          actividad.observarVisitantes(c.id, new Set(firmes.map(p => est.ident.get(p.id))
+            .filter(r => r?.tipo === 'visitante').map(r => r.id)));
           const cruces = est.linea.revisar(pistas.filter(p => !p.objeto), c.ancho || 640, c.alto || 360);
 
           est.ms = Math.round(ms);
@@ -892,6 +900,20 @@ http.createServer(async (req, res) => {
 
   if (ruta === '/api/v1/salud') return json(res, { ok: true, camaras: camaras.size, eventos: eventos.length });
   if (!autorizado(req)) return json(res, { error: 'no autorizado: falta cabecera X-API-Key' }, 401);
+
+  // --- Línea de tiempo: tramos con gente y visitantes de una cámara ------
+  const mact = ruta.match(/^\/api\/v1\/camaras\/([^/]+)\/actividad$/);
+  if (mact && req.method === 'GET') {
+    const id = decodeURIComponent(mact[1]);
+    const desde = url.searchParams.get('desde') || new Date(Date.now() - 86400000).toISOString();
+    const d = Date.parse(desde);
+    const marcas = (identificaciones?.listar({ n: 300 }) || [])
+      .filter(i => i.camara === id && Date.parse(i.ts) >= d)
+      .map(i => ({ ts: i.ts, nombre: i.candidato?.nombre, cara: i.cara }));
+    return json(res, { camara: id, desde, ahora: new Date().toISOString(),
+                       tramos: actividad.listar(id, desde), marcas,
+                       reproduccion: `http://${req.headers.host?.split(':')[0] || 'localhost'}:9996` });
+  }
 
   // --- Estado de todas las cámaras ---
   if (ruta === '/api/v1/camaras')
@@ -1228,6 +1250,9 @@ http.createServer(async (req, res) => {
   }
 
   const mvis = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)(\/guardar)?$/);
+  const mapa = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/apariciones$/);
+  if (mapa && req.method === 'GET')
+    return json(res, { visitante: mapa[1], apariciones: actividad.apariciones(mapa[1]) });
   const munir = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/unir$/);
   // «Es el mismo que…»: une un visitante con otro desde el panel.
   if (munir && req.method === 'POST') {
@@ -1238,6 +1263,7 @@ http.createServer(async (req, res) => {
       if (!d) return json(res, { error: 'no se encontró alguno de los dos visitantes' }, 404);
       const rot = Visitantes.rotulo(d);
       const n = identificaciones?.reasignar(munir[1], d.id, rot) ?? 0;
+      actividad.renombrarVisitante(munir[1], d.id);
       for (const e of camaras.values())
         for (const [k, x] of e.ident)
           if (x.tipo === 'visitante' && (x.id === munir[1] || x.id === d.id)) { x.id = d.id; x.nombre = rot; e.identidades.set(k, rot); }

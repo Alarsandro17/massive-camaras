@@ -190,6 +190,23 @@
   .punto.si { background: var(--ok); }
   .punto.no { background: var(--mal); }
 
+  /* ------------------------------------------------------------ grabación */
+  :root { --grab-rec: #c9ced6; --grab-gente: #e8833a; --grab-vis: #2f6fdb; }
+  .grab-video { width: 100%; max-height: 420px; background: #000; border-radius: 10px; display: block; }
+  .grab-hora { font-size: 13px; color: var(--tinta-2); margin: 8px 0 6px; font-variant-numeric: tabular-nums; }
+  .grab-linea { position: relative; height: 44px; background: var(--fondo-2, #eef0f3); border-radius: 8px; cursor: pointer; overflow: hidden; touch-action: none; }
+  .grab-linea .seg { position: absolute; top: 0; bottom: 0; }
+  .grab-linea .rec { background: var(--grab-rec); top: 16px; bottom: 16px; }
+  .grab-linea .gente { background: var(--grab-gente); top: 8px; bottom: 8px; min-width: 2px; border-radius: 2px; }
+  .grab-linea .vis { background: var(--grab-vis); top: 2px; height: 6px; min-width: 3px; border-radius: 3px; }
+  .grab-cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--tinta, #111); pointer-events: none; }
+  .grab-eje { position: relative; height: 18px; font-size: 11px; color: var(--tinta-3); }
+  .grab-eje span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .grab-ley { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; color: var(--tinta-2); margin-top: 6px; }
+  .grab-ley i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .apar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .apar button { font-size: 12px; }
+
   /* ------------------------------------------------------------ títulos */
   .titulo-fila { display: flex; align-items: baseline; gap: 14px; margin-bottom: 4px; }
   h2 { font-size: 15px; margin: 0; font-weight: 650; }
@@ -456,7 +473,7 @@
     <a href="#tarjetaVivo">En vivo</a>
     <a href="#secCamaras">Cámaras</a>
     <a href="#tarjetaIdent">Identificaciones</a>
-    <a href="#tarjetaClips">Clips</a>
+    <a href="#tarjetaGrab">Grabación</a>
   </nav>
 
   <main>
@@ -526,13 +543,27 @@
       <div id="listaIdent"><div class="vacio">—</div></div>
     </div>
 
-    <div class="tarjeta" id="tarjetaClips" style="margin-top:18px">
+    <div class="tarjeta" id="tarjetaGrab" style="margin-top:18px">
       <div class="titulo-fila">
-        <h2>Clips de movimiento</h2>
+        <h2>Grabación · últimas 24 h</h2>
         <span class="crece"></span>
-        <span id="clipsNota" style="font-size:13px;color:var(--tinta-3)"></span>
+        <select id="grabCam" aria-label="Cámara"></select>
       </div>
-      <div class="tiras" id="clips"><div class="vacio">—</div></div>
+      <video id="grabVideo" class="grab-video" controls muted playsinline disablepictureinpicture></video>
+      <div id="grabHora" class="grab-hora">Toca la línea de tiempo para ver ese momento.</div>
+      <div id="grabLinea" class="grab-linea" title="Toca para ir a ese momento">
+        <div id="grabCapas"></div>
+        <div id="grabCursor" class="grab-cursor oculto"></div>
+      </div>
+      <div id="grabEje" class="grab-eje"></div>
+      <div class="grab-ley">
+        <span><i style="background:var(--grab-rec)"></i>grabado</span>
+        <span><i style="background:var(--grab-gente)"></i>personas</span>
+        <span><i style="background:var(--grab-vis)"></i><b id="grabVisNombre">visitante elegido</b></span>
+        <span class="crece"></span>
+        <button id="grabAnt" title="Tramo con personas anterior">◀ Anterior</button>
+        <button id="grabSig" title="Tramo con personas siguiente">Siguiente ▶</button>
+      </div>
     </div>
   </main>
 </div>
@@ -1693,6 +1724,7 @@ async function cargarVisitantes(lista) {
           <div class="acc">
             <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
             <button data-clip ${v.clip || v.captura ? '' : 'disabled'}>Ver clip</button>
+            <button data-apar>Apariciones</button>
             <button data-unir>Es el mismo que…</button>
             <button data-olvidar>Olvidar</button>
           </div>
@@ -1703,6 +1735,7 @@ async function cargarVisitantes(lista) {
       fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
       fila.querySelector('[data-unir]').addEventListener('click', () => unirVisitante(id));
+      fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
       fila.querySelector('[data-clip]').addEventListener('click', () => {
         const v = visitantesLista.find(x => x.id === id);
         verTramo({ ...v, ts: v.ultima, candidato: { nombre: v.alias } });
@@ -1768,6 +1801,138 @@ async function unirVisitante(id) {
   } catch { return alert('No se pudo conectar con el aparato.'); }
   cargarIdentificaciones(); cargarResumenVisitantes();
 }
+
+/* ==========================================================================
+   GRABACIÓN 24 H · línea de tiempo
+   MediaMTX graba cada cámara sin parar (trozos de 10 min, se borra lo de más
+   de 24 h) y sirve cualquier momento como mp4 por su puerto de reproducción.
+   Encima se pintan los tramos con personas que anota el servicio, y los del
+   visitante elegido, para saltar directo a ellos en vez de buscar a ciegas.
+   ========================================================================== */
+const grab = { cam: null, desde: 0, ahora: 0, rec: [], tramos: [], vis: [], visId: null, t0: null, base: '' };
+const pctT = t => Math.max(0, Math.min(100, (t - grab.desde) / (grab.ahora - grab.desde) * 100));
+
+async function cargarGrabacion() {
+  if (DEMO) { $('#grabHora').textContent = 'En modo demostración no hay grabación.'; return; }
+  const sel = $('#grabCam');
+  try {
+    if (!sel.options.length) {
+      const d = await (await fetch(`${APARATO_BASE}/api/v1/camaras`, { cache: 'no-store' })).json();
+      sel.innerHTML = (d.camaras || []).map(c => `<option value="${esc(c.id)}">${esc(c.nombre || c.id)}</option>`).join('');
+      // Por defecto, la primera que esté funcionando (no una caída).
+      const viva = (d.camaras || []).find(c => c.estado !== 'caida');
+      if (viva) sel.value = viva.id;
+      sel.onchange = () => { grab.cam = sel.value; cargarGrabacion(); };
+    }
+    grab.cam = sel.value;
+    if (!grab.cam) return;
+    const a = await (await fetch(`${APARATO_BASE}/api/v1/camaras/${encodeURIComponent(grab.cam)}/actividad`, { cache: 'no-store' })).json();
+    grab.base = a.reproduccion;
+    grab.ahora = Date.parse(a.ahora);
+    grab.desde = grab.ahora - 86400000;
+    grab.tramos = a.tramos.map(t => ({ ini: Date.parse(t.ini), fin: Date.parse(t.fin), max: t.max }));
+    try {
+      const l = await (await fetch(`${grab.base}/list?path=${encodeURIComponent(grab.cam)}`, { cache: 'no-store' })).json();
+      grab.rec = (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
+    } catch { grab.rec = []; }
+    pintarLinea();
+  } catch { $('#grabHora').textContent = 'Sin conexión con el aparato.'; }
+}
+
+function pintarLinea() {
+  const seg = (c, x, t) => `<div class="seg ${c}" style="left:${pctT(x.ini)}%;width:${Math.max(0.05, pctT(x.fin) - pctT(x.ini))}%" title="${t}"></div>`;
+  $('#grabCapas').innerHTML =
+    grab.rec.map(x => seg('rec', x, 'grabado')).join('') +
+    grab.tramos.map(x => seg('gente', x, `${horaCorta(new Date(x.ini).toISOString())} · ${x.max} persona${x.max === 1 ? '' : 's'}`)).join('') +
+    grab.vis.filter(x => x.camara === grab.cam).map(x => seg('vis', x, horaCorta(new Date(x.ini).toISOString()))).join('');
+  // Eje: una marca cada 3 horas.
+  const eje = [];
+  const p = new Date(grab.desde); p.setMinutes(0, 0, 0); p.setHours(p.getHours() + 1);
+  for (let t = p.getTime(); t <= grab.ahora; t += 3600000)
+    if (new Date(t).getHours() % 3 === 0)
+      eje.push(`<span style="left:${pctT(t)}%">${String(new Date(t).getHours()).padStart(2, '0')}:00</span>`);
+  $('#grabEje').innerHTML = eje.join('');
+  if (!grab.rec.length) $('#grabHora').textContent = 'Todavía no hay vídeo grabado de esta cámara (empieza a grabar al arrancar el servicio).';
+  moverCursor();
+}
+
+function moverCursor() {
+  const c = $('#grabCursor');
+  const v = $('#grabVideo');
+  if (grab.t0 == null) { c.classList.add('oculto'); return; }
+  const t = grab.t0 + (v.currentTime || 0) * 1000;
+  c.style.left = pctT(t) + '%';
+  c.classList.remove('oculto');
+  $('#grabHora').textContent = new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+/** Reproduce desde el instante t (ms). Si cae en un hueco sin grabación, va al siguiente trozo grabado. */
+function reproducirEn(t) {
+  let ini = t;
+  if (grab.rec.length && !grab.rec.some(r => t >= r.ini && t < r.fin)) {
+    const sig = grab.rec.find(r => r.ini > t);
+    if (!sig) { $('#grabHora').textContent = 'No hay vídeo grabado en ese momento.'; return; }
+    ini = sig.ini;
+  }
+  grab.t0 = ini;
+  const v = $('#grabVideo');
+  v.src = `${grab.base}/get?path=${encodeURIComponent(grab.cam)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=900&format=mp4`;
+  v.onerror = () => { $('#grabHora').textContent = 'Ese tramo aún se está escribiendo o ya se borró. Prueba unos segundos antes.'; };
+  v.play().catch(() => {});
+  moverCursor();
+}
+
+$('#grabLinea')?.addEventListener('click', e => {
+  if (!grab.cam || !grab.ahora) return;          // aún no cargó
+  const r = e.currentTarget.getBoundingClientRect();
+  const t = grab.desde + (e.clientX - r.left) / r.width * (grab.ahora - grab.desde);
+  // Tocar justo antes o al principio de un tramo con personas empieza 3 s
+  // antes de él: el dedo no acierta al segundo en una línea de 24 h.
+  const cerca = grab.tramos.find(x => t >= x.ini - 60000 && t <= x.ini + 5000);
+  reproducirEn(cerca ? cerca.ini - 3000 : t);
+});
+$('#grabVideo')?.addEventListener('timeupdate', moverCursor);
+function saltarTramo(dir) {
+  const ahora = grab.t0 != null ? grab.t0 + ($('#grabVideo').currentTime || 0) * 1000 : grab.ahora;
+  const lista = (grab.vis.some(x => x.camara === grab.cam) ? grab.vis.filter(x => x.camara === grab.cam) : grab.tramos)
+    .slice().sort((a, b) => a.ini - b.ini);
+  const x = dir > 0 ? lista.find(t => t.ini > ahora + 2000) : lista.filter(t => t.ini < ahora - 4000).pop();
+  if (x) reproducirEn(x.ini - 3000);
+}
+$('#grabAnt')?.addEventListener('click', () => saltarTramo(-1));
+$('#grabSig')?.addEventListener('click', () => saltarTramo(1));
+
+/** Las veces que se vio a un visitante: cada una abre la grabación en ese momento. */
+async function verApariciones(id, fila) {
+  const v = visitantesLista.find(x => x.id === id);
+  let caja = fila.querySelector('.apar');
+  if (caja) { caja.remove(); return; }
+  caja = document.createElement('div'); caja.className = 'apar';
+  fila.querySelector('.acc').after(caja);
+  try {
+    const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/apariciones`, { cache: 'no-store' })).json();
+    const ap = d.apariciones || [];
+    grab.vis = ap.map(x => ({ camara: x.camara, ini: Date.parse(x.ini), fin: Date.parse(x.fin) }));
+    grab.visId = id;
+    $('#grabVisNombre').textContent = v?.alias || id;
+    if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">Aún no hay apariciones anotadas (se anotan desde ahora; lo anterior no).</small>'; pintarLinea(); return; }
+    const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
+    const durTxt = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+    caja.innerHTML = ap.map((x, k) => `<button data-k="${k}">${horaCorta(x.ini)} · ${durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`).join('');
+    caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', async () => {
+      const x = ap[+b.dataset.k];
+      const sel = $('#grabCam');
+      if (sel.value !== x.camara) { sel.value = x.camara; }
+      await cargarGrabacion();
+      document.getElementById('tarjetaGrab').scrollIntoView({ behavior: 'smooth' });
+      reproducirEn(Date.parse(x.ini) - 3000);
+    }));
+    if ($('#grabCam').value === (ap[0]?.camara)) pintarLinea();
+  } catch { caja.innerHTML = '<small>Sin conexión con el aparato.</small>'; }
+}
+
+cargarGrabacion();
+setInterval(() => { if (!document.hidden && $('#grabVideo').paused) cargarGrabacion(); }, 60000);
 
 async function olvidarVisitante(id) {
   const v = visitantesLista.find(x => x.id === id);
@@ -2294,6 +2459,7 @@ addEventListener('keydown', e => {
    ========================================================================== */
 async function cargarClips() {
   const n = $('#clips'), nota = $('#clipsNota');
+  if (!n) return;            // sustituidos por la grabación continua
 
   if (DEMO) {
     n.innerHTML = '<div class="vacio">En modo demostración no hay grabaciones reales.</div>';

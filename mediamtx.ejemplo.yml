@@ -98,6 +98,27 @@ authInternalUsers:
         path: hotel-plaza-recepcion
 
 # --- RUTAS · una por cámara ---------------------------------------------------
+# --- Grabación continua y reproducción ------------------------------------------
+# Cada cámara se graba entera en ./grabaciones/<camara>/, en trozos de 10 min,
+# y se borra sola lo que pase de 24 h. El servicio activa la grabación al
+# declarar la ruta pública de cada cámara (no la de entrada RTMP, que sería
+# grabar lo mismo dos veces).
+#
+# El panel pide los tramos al servidor de reproducción:
+#   GET http://localhost:9996/list?path=<camara>
+#   GET http://localhost:9996/get?path=<camara>&start=<ISO>&duration=<seg>&format=mp4
+# Solo desde la red local (la acción "playback" del usuario any lleva ips).
+pathDefaults:
+  recordPath: ./grabaciones/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordPartDuration: 1s
+  recordSegmentDuration: 10m
+  recordDeleteAfter: 24h
+
+playback: yes
+playbackAddress: :9996
+playbackAllowOrigins: ['*']
+
 paths:
 
   # CASO 1 · la cámara (o el aparato) EMPUJA hacia aquí.

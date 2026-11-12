@@ -1,0 +1,112 @@
+// MASSIVE CAMARAS · actividad: en qué momentos hubo gente delante de cada cámara
+//
+// La grabación continua de 24 h guarda TODO el vídeo, pero nadie quiere
+// mirarse un día entero. Esto anota los tramos con personas (inicio, fin y
+// cuántas como mucho) para dibujarlos sobre la línea de tiempo del panel y
+// saltar directo a ellos. Son pocos bytes: un tramo por episodio, no uno
+// por fotograma.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+export class Actividad {
+  /**
+   * @param {string} archivo
+   * @param {object} op
+   * @param {number} op.horas      se conservan estas horas (def. 24, como el vídeo)
+   * @param {number} op.segHueco   un hueco sin gente más corto que esto no corta el tramo
+   */
+  constructor(archivo, { horas = 24, segHueco = 4 } = {}) {
+    this.archivo = archivo;
+    this.horas = horas;
+    this.segHueco = segHueco;
+    this.tramos = [];              // cerrados: {camara, ini, fin, max}
+    this.abiertos = new Map();     // camara -> {ini, ult, max}
+    this._sucio = false;
+    try { this.tramos = JSON.parse(fs.readFileSync(archivo, 'utf8')).tramos || []; } catch {}
+    this._podar();
+    // Guardar cada pocos segundos, no en cada fotograma.
+    this._t = setInterval(() => this._volcar(), 10000);
+    this._t.unref?.();
+  }
+
+  /** Se llama en cada fotograma analizado con cuántas personas hay. */
+  observar(camara, personas, ahora = Date.now()) {
+    const a = this.abiertos.get(camara);
+    if (personas > 0) {
+      if (a && ahora - a.ult <= this.segHueco * 1000) { a.ult = ahora; a.max = Math.max(a.max, personas); return; }
+      if (a) this._cerrar(camara, a);
+      this.abiertos.set(camara, { ini: ahora, ult: ahora, max: personas });
+    } else if (a && ahora - a.ult > this.segHueco * 1000) {
+      this._cerrar(camara, a);
+    }
+  }
+
+  /**
+   * Lo mismo, pero por visitante: «v3 estuvo en panda de 15:02 a 15:07». Así
+   * desde un visitante se llega a cada momento en que se le vio. Se guarda
+   * con la clave «camara|visitante».
+   */
+  observarVisitantes(camara, ids, ahora = Date.now()) {
+    const pref = camara + '|';
+    for (const id of ids) this.observar(pref + id, 1, ahora);
+    for (const k of [...this.abiertos.keys()])
+      if (k.startsWith(pref) && !ids.has(k.slice(pref.length))) this.observar(k, 0, ahora);
+  }
+
+  /** Todas las apariciones de un visitante, en cualquier cámara, lo último primero. */
+  apariciones(visitante) {
+    const suf = '|' + visitante;
+    const r = this.tramos.filter(t => t.camara.endsWith(suf))
+      .map(t => ({ camara: t.camara.slice(0, -suf.length), ini: t.ini, fin: t.fin }));
+    for (const [k, a] of this.abiertos)
+      if (k.endsWith(suf)) r.push({ camara: k.slice(0, -suf.length), ini: new Date(a.ini).toISOString(), fin: new Date(a.ult).toISOString(), enCurso: true });
+    return r.sort((x, y) => Date.parse(y.ini) - Date.parse(x.ini));
+  }
+
+  /** Al unir dos visitantes, las apariciones del repetido pasan al otro. */
+  renombrarVisitante(de, a) {
+    for (const t of this.tramos) if (t.camara.endsWith('|' + de)) { t.camara = t.camara.slice(0, -de.length) + a; this._sucio = true; }
+  }
+
+  _cerrar(camara, a) {
+    this.abiertos.delete(camara);
+    // Un destello de un fotograma no es actividad: al menos 1 s.
+    if (a.ult - a.ini < 1000) return;
+    this.tramos.push({ camara, ini: new Date(a.ini).toISOString(), fin: new Date(a.ult).toISOString(), max: a.max });
+    this._sucio = true;
+  }
+
+  _podar() {
+    const lim = Date.now() - this.horas * 3600000;
+    const antes = this.tramos.length;
+    this.tramos = this.tramos.filter(t => Date.parse(t.fin) >= lim);
+    if (this.tramos.length !== antes) this._sucio = true;
+  }
+
+  _volcar() {
+    this._podar();
+    if (!this._sucio) return;
+    fs.mkdirSync(path.dirname(this.archivo), { recursive: true });
+    const tmp = this.archivo + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, tramos: this.tramos }));
+    fs.renameSync(tmp, this.archivo);
+    this._sucio = false;
+  }
+
+  /** Tramos de una cámara entre dos instantes, incluido el que sigue abierto. */
+  listar(camara, desde, hasta = Date.now()) {
+    const d = Date.parse(desde), h = typeof hasta === 'number' ? hasta : Date.parse(hasta);
+    const r = this.tramos.filter(t => t.camara === camara && Date.parse(t.fin) >= d && Date.parse(t.ini) <= h)
+      .map(({ ini, fin, max }) => ({ ini, fin, max }));
+    const a = this.abiertos.get(camara);
+    if (a) r.push({ ini: new Date(a.ini).toISOString(), fin: new Date(a.ult).toISOString(), max: a.max, enCurso: true });
+    return r;
+  }
+
+  cerrarTodo() {
+    for (const [c, a] of this.abiertos) this._cerrar(c, a);
+    this._volcar();
+    clearInterval(this._t);
+  }
+}

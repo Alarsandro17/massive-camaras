@@ -294,11 +294,13 @@ export class Medios {
       // ella. `publisher` = no tiene fuente propia, espera a que alguien
       // publique.
       await this._ruta(rutaEntrada(cam), { source: 'publisher' });
-      await this._ruta(cam.id, { ...lectura, source: `${this.rtsp}/${rutaEntrada(cam)}` });
+      await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, source: `${this.rtsp}/${rutaEntrada(cam)}` });
       return;
     }
 
-    await this._ruta(cam.id, { ...lectura, source: cam.rtspCamara });
+    // Grabación continua de 24 h (ver pathDefaults en mediamtx.yml). Se puede
+    // apagar por cámara con "grabar": false.
+    await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, source: cam.rtspCamara });
   }
 
   /** @param {string|object} cam  el id, o la cámara entera (una RTMP lleva dos rutas) */
