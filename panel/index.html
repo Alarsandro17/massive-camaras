@@ -1884,8 +1884,16 @@ function moverCursor() {
 function reproducirEn(t) {
   let ini = t;
   if (grab.rec.length && !grab.rec.some(r => t >= r.ini && t < r.fin)) {
+    // Un hueco corto (un reinicio) se salta; uno largo NO: saltar a otra hora
+    // sin avisar hace creer que se está viendo el momento pedido.
     const sig = grab.rec.find(r => r.ini > t);
-    if (!sig) { $('#grabHora').textContent = 'No hay vídeo grabado en ese momento.'; return; }
+    if (!sig || sig.ini - t > 30000) {
+      const v = $('#grabVideo'); v.pause(); v.removeAttribute('src'); v.load();
+      grab.t0 = null; moverCursor();
+      const hora = new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      $('#grabHora').textContent = `No hay vídeo de las ${hora}: en ese momento no se estaba grabando.`;
+      return;
+    }
     ini = sig.ini;
   }
   grab.t0 = ini;
@@ -1999,8 +2007,21 @@ async function verApariciones(id, fila) {
     if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en las últimas 24 h.</small>'; pintarLinea(); return; }
     const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
     const durTxt = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
-    caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${ap.length} clip${ap.length === 1 ? '' : 's'} en las últimas 24 h</small>` +
-      ap.map((x, k) => `<button data-k="${k}">▶ ${horaCorta(x.ini)}${x.aprox ? '' : ' · ' + durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`).join('');
+    // ¿Hay vídeo de cada clip? Se pregunta al servidor de reproducción por
+    // cada cámara implicada (una vez), y el que cae fuera queda desactivado.
+    const recDe = {};
+    for (const cam of new Set(ap.map(x => x.camara))) {
+      try {
+        const l = await (await fetch(`${grab.base || 'http://' + location.hostname + ':9996'}/list?path=${encodeURIComponent(cam)}`, { cache: 'no-store' })).json();
+        recDe[cam] = (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
+      } catch { recDe[cam] = null; }      // sin saber: se deja intentar
+    }
+    const conVideo = x => !recDe[x.camara] || recDe[x.camara].some(r => Date.parse(x.fin) >= r.ini && Date.parse(x.ini) <= r.fin);
+    const conV = ap.filter(conVideo).length;
+    caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${conV} clip${conV === 1 ? '' : 's'} con vídeo en las últimas 24 h${conV < ap.length ? ` · ${ap.length - conV} de antes de que empezara la grabación` : ''}</small>` +
+      ap.map((x, k) => conVideo(x)
+        ? `<button data-k="${k}">▶ ${horaCorta(x.ini)}${x.aprox ? '' : ' · ' + durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`
+        : `<button disabled title="No se estaba grabando en ese momento">${horaCorta(x.ini)} · sin vídeo</button>`).join('');
     caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
       const x = ap[+b.dataset.k];
       caja.querySelectorAll('[data-k]').forEach(o => o.classList.toggle('principal', o === b));
