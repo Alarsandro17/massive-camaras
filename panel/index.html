@@ -1705,7 +1705,10 @@ async function cargarIdentificaciones() {
     const id = fila.dataset.id;
     fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
     fila.querySelector('[data-otra]')?.addEventListener('change', e => { if (e.target.value) resolverIdent(id, 'otra', e.target.value); });
-    fila.querySelector('[data-tramo]')?.addEventListener('click', () => verTramo(identItems.find(x => x.id === id)));
+    fila.querySelector('[data-tramo]')?.addEventListener('click', () => {
+      const i = identItems.find(x => x.id === id);
+      if (i) verEnGrabacion(i.camara, Date.parse(i.ts) - 3000);
+    });
     fila.querySelector('[data-etiquetar]')?.addEventListener('click', e => etiquetarVisitante(e.currentTarget.dataset.etiquetar));
   });
 }
@@ -1738,8 +1741,7 @@ async function cargarVisitantes(lista) {
           <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
           <div class="acc">
             <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
-            <button data-clip ${v.clip || v.captura ? '' : 'disabled'}>Ver clip</button>
-            <button data-apar>Apariciones</button>
+            <button data-apar>▶ Clips</button>
             <button data-unir>Es el mismo que…</button>
             <button data-olvidar>Olvidar</button>
           </div>
@@ -1751,10 +1753,6 @@ async function cargarVisitantes(lista) {
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
       fila.querySelector('[data-unir]').addEventListener('click', () => unirVisitante(id));
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
-      fila.querySelector('[data-clip]').addEventListener('click', () => {
-        const v = visitantesLista.find(x => x.id === id);
-        verTramo({ ...v, ts: v.ultima, candidato: { nombre: v.alias } });
-      });
     });
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
 }
@@ -2007,23 +2005,45 @@ async function verApariciones(id, fila) {
   try {
     const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/apariciones`, { cache: 'no-store' })).json();
     const ap = d.apariciones || [];
+    // Antes de anotar apariciones solo había una entrada de historial por
+    // visita: también son clips (unos segundos alrededor de ese momento).
+    try {
+      const hi = (await (await fetch(`${APARATO_BASE}/api/v1/identificaciones?n=200`, { cache: 'no-store' })).json()).items || [];
+      for (const i of hi) {
+        if (i.candidato?.id !== id) continue;
+        const t = Date.parse(i.ts);
+        if (ap.some(x => t >= Date.parse(x.ini) - 30000 && t <= Date.parse(x.fin) + 30000)) continue;
+        ap.push({ camara: i.camara, ini: i.ts, fin: new Date(t + 10000).toISOString(), aprox: true });
+      }
+      ap.sort((a, b) => Date.parse(b.ini) - Date.parse(a.ini));
+    } catch {}
+    // Solo lo que sigue dentro de las 24 h grabadas.
+    for (let k = ap.length - 1; k >= 0; k--) if (Date.parse(ap[k].fin) < Date.now() - 86400000) ap.splice(k, 1);
     grab.vis = ap.map(x => ({ camara: x.camara, ini: Date.parse(x.ini), fin: Date.parse(x.fin) }));
     grab.visId = id;
     $('#grabVisNombre').textContent = v?.alias || id;
-    if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">Aún no hay apariciones anotadas (se anotan desde ahora; lo anterior no).</small>'; pintarLinea(); return; }
+    if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en las últimas 24 h.</small>'; pintarLinea(); return; }
     const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
     const durTxt = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
-    caja.innerHTML = ap.map((x, k) => `<button data-k="${k}">${horaCorta(x.ini)} · ${durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`).join('');
-    caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', async () => {
+    caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${ap.length} clip${ap.length === 1 ? '' : 's'} en las últimas 24 h</small>` +
+      ap.map((x, k) => `<button data-k="${k}">▶ ${horaCorta(x.ini)}${x.aprox ? '' : ' · ' + durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`).join('');
+    caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
       const x = ap[+b.dataset.k];
-      const sel = $('#grabCam');
-      if (sel.value !== x.camara) { sel.value = x.camara; }
-      await cargarGrabacion();
-      document.getElementById('tarjetaGrab').scrollIntoView({ behavior: 'smooth' });
-      reproducirEn(Date.parse(x.ini) - 3000);
+      caja.querySelectorAll('[data-k]').forEach(o => o.classList.toggle('principal', o === b));
+      verEnGrabacion(x.camara, Date.parse(x.ini) - 3000);
     }));
     if ($('#grabCam').value === (ap[0]?.camara)) pintarLinea();
   } catch { caja.innerHTML = '<small>Sin conexión con el aparato.</small>'; }
+}
+
+/** Abre la grabación de `camara` en el instante `t` (ms), con zoom de 10 min alrededor. */
+async function verEnGrabacion(camara, t) {
+  const sel = $('#grabCam');
+  if (camara && sel.value !== camara) { sel.value = camara; grab.vI = grab.vF = null; }
+  await cargarGrabacion();
+  ventana(600, t);
+  document.getElementById('tarjetaGrab').scrollIntoView({ behavior: 'smooth' });
+  reproducirEn(t);
 }
 
 cargarGrabacion();
