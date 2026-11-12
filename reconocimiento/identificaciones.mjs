@@ -1,0 +1,132 @@
+// MASSIVE CAMARAS · historial de identificaciones, con las dudosas por confirmar
+//
+// Cada vez que alguien cruza la línea y se le ve la cara, el sistema compara su
+// huella con las personas registradas. Hasta ahora había dos resultados: «es X»
+// o nada. Faltaba el tercero, el más útil para mejorar: «se parece a X, pero no
+// lo bastante». Esos casos quedan aquí PENDIENTES para que una persona decida.
+//
+//   reconocida  similitud ≥ umbral: el sistema está seguro, no pide nada
+//   pendiente   un poco por debajo: se pregunta «¿es X?»
+//   confirmada  alguien dijo que sí (o que era otra persona registrada)
+//   rechazada   alguien dijo que no era nadie registrado
+//
+// Confirmar AÑADE esa cara como una toma más de la persona. Es la forma
+// barata de que el sistema aprenda: la próxima vez, con esa luz y ese ángulo,
+// ya la reconoce solo.
+//
+// Cada entrada apunta a la imagen del momento (capturas) y al clip donde se
+// ve a la persona (clips), para poder decidir viendo y no a ciegas.
+//
+// PRIVACIDAD. La huella de una pendiente se guarda solo mientras está
+// pendiente: al resolverla, o pasa al registro (confirmada) o se borra
+// (rechazada). Las imágenes no se guardan aquí, solo el nombre del archivo.
+// Todo se queda en el aparato y se poda solo, como las capturas.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const ESTADOS = ['reconocida', 'pendiente', 'confirmada', 'rechazada'];
+
+export class Identificaciones {
+  /**
+   * @param {string} archivo  JSON donde persistir
+   * @param {object} op
+   * @param {number} op.maximo  entradas que se conservan (def. 300)
+   * @param {number} op.dias    antigüedad máxima (def. 7)
+   */
+  constructor(archivo, { maximo = 300, dias = 7 } = {}) {
+    this.archivo = archivo;
+    this.maximo = maximo;
+    this.dias = dias;
+    this.items = [];
+    try { this.items = JSON.parse(fs.readFileSync(archivo, 'utf8')).items || []; }
+    catch { /* no existe todavía: vacío, es lo correcto */ }
+    this._podar();
+  }
+
+  _guardar() {
+    fs.mkdirSync(path.dirname(this.archivo), { recursive: true });
+    const tmp = this.archivo + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: this.items }, null, 1));
+    fs.renameSync(tmp, this.archivo);
+  }
+
+  _podar() {
+    const limite = Date.now() - this.dias * 86400000;
+    // Las pendientes viejas también se van: una duda de hace una semana ya no
+    // la va a resolver nadie, y su huella no debe quedarse para siempre.
+    this.items = this.items.filter(i => Date.parse(i.ts) >= limite);
+    if (this.items.length > this.maximo) this.items = this.items.slice(-this.maximo);
+  }
+
+  /** Registra una identificación. Devuelve la entrada pública (sin huella). */
+  agregar(e) {
+    const item = {
+      id: crypto.randomBytes(5).toString('hex'),
+      ts: e.ts || new Date().toISOString(),
+      camara: e.camara, nombreCamara: e.nombreCamara ?? e.camara,
+      pista: e.pista ?? null,
+      estado: e.estado,
+      candidato: e.candidato,                 // {id, nombre}
+      similitud: e.similitud,
+      umbral: e.umbral,
+      // Solo las pendientes llevan huella: es lo que hace falta para poder
+      // añadirla como toma si alguien confirma.
+      huella: e.estado === 'pendiente' && e.huella ? Array.from(e.huella) : null,
+      captura: e.captura ?? null,
+      clip: e.clip ?? null,
+    };
+    this.items.push(item);
+    this._podar();
+    this._guardar();
+    return publica(item);
+  }
+
+  /** @param {{estado?:string, n?:number}} filtro */
+  listar({ estado = null, n = 50 } = {}) {
+    const lista = this.items.filter(i => !estado || i.estado === estado);
+    return lista.slice(-n).reverse().map(publica);   // lo más reciente primero
+  }
+
+  get pendientes() { return this.items.filter(i => i.estado === 'pendiente').length; }
+
+  /** La entrada completa, huella incluida. Solo para uso interno del aparato. */
+  obtener(id) { return this.items.find(i => i.id === id) || null; }
+
+  /**
+   * Cierra una pendiente.
+   * @param {string} id
+   * @param {'confirmada'|'rechazada'} estado
+   * @param {{id:string, nombre:string}|null} persona  a quién se asignó, si se confirmó
+   */
+  resolver(id, estado, persona = null) {
+    const i = this.obtener(id);
+    if (!i) throw new Error('identificación no encontrada');
+    if (i.estado !== 'pendiente') throw new Error('esa identificación ya se resolvió');
+    if (estado !== 'confirmada' && estado !== 'rechazada') throw new Error('estado no válido');
+    i.estado = estado;
+    i.resuelta = new Date().toISOString();
+    if (persona) i.asignada = { id: persona.id, nombre: persona.nombre };
+    i.huella = null;      // ya está en el registro, o ya no hace falta
+    this._guardar();
+    return publica(i);
+  }
+}
+
+/** Lo que se le puede enseñar al panel: todo menos la huella. */
+export function publica(i) {
+  const { huella, ...resto } = i;
+  return resto;
+}
+
+/**
+ * ¿Qué hacer con una comparación?
+ * @returns {'reconocida'|'pendiente'|null}
+ */
+export function clasificar(similitud, umbral, margen) {
+  if (similitud == null) return null;
+  if (similitud >= umbral) return 'reconocida';
+  if (similitud >= umbral - margen) return 'pendiente';
+  return null;
+}

@@ -24,6 +24,7 @@ import { Transmision } from './nube/transmision.mjs';
 import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
+import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
@@ -52,6 +53,13 @@ const rostros = cfgRostros.activo ? new Rostros({
   proveedores: cfgRostros.proveedores || ['cpu'],
   umbralCara: cfgRostros.umbralCara ?? 0.7,
 }) : null;
+// Historial de identificaciones, con las dudosas que esperan confirmación.
+const identificaciones = cfgRostros.activo
+  ? new Identificaciones(path.join(AQUI, cfgRostros.historial || 'reconocimiento/identificaciones.json'))
+  : null;
+// Cuánto por debajo del umbral se pregunta en vez de descartar.
+const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
+
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
   : null;
@@ -313,7 +321,12 @@ async function identificar(est, pistaId) {
     // cara. Sacarla del frame aplastado daría un vector que no se parece ni
     // a la misma persona (medido: 0.28, con umbral 0.363).
     const h = await rostros.huella(est.lb, cara);
-    return registro.identificar(h, cfgRostros.umbral ?? UMBRAL_COSENO);
+    const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
+    const mejor = registro.candidato(h);
+    const estado = clasificar(mejor?.similitud, umbral, MARGEN_DUDA);
+    if (!estado) return null;
+    // seguro=false: se parece, pero no lo bastante para ponerle nombre solo.
+    return { ...mejor, seguro: estado === 'reconocida', estado, umbral, huella: h };
   } catch (e) { log('reconocimiento falló:', e.message); return null; }
 }
 
@@ -495,7 +508,13 @@ function arrancarCamara(c) {
             // El cruce es el momento de identificar: una sola vez por persona,
             // no una vez por frame. Esa diferencia es la que hace que esto
             // quepa en la CPU que sobra.
-            const quien = await identificar(est, cr.id);
+            const ident = await identificar(est, cr.id);
+            // Solo se le pone nombre si el sistema está seguro. Una duda no es
+            // una identificación: se guarda aparte para que alguien la confirme.
+            const quien = ident?.seguro ? ident : null;
+            if (ident && !ident.seguro) {
+              ev.dudosa = { persona: ident.id, personaNombre: ident.nombre, similitud: ident.similitud };
+            }
             if (quien) {
               ev.persona = quien.id;
               ev.personaNombre = quien.nombre;
@@ -521,6 +540,24 @@ function arrancarCamara(c) {
                   w: p.caja.w / anc, h: p.caja.h / alt,
                 })),
               });
+            }
+
+            // El historial: la foto del momento y el clip donde se ve a la persona.
+            if (ident && identificaciones) {
+              const it = identificaciones.agregar({
+                camara: c.id, nombreCamara: c.nombre, pista: cr.id,
+                estado: ident.estado,
+                candidato: { id: ident.id, nombre: ident.nombre },
+                similitud: ident.similitud, umbral: ident.umbral,
+                huella: ident.huella,
+                captura: ev.captura ?? null,
+                clip: clips?.enCurso?.(c.id) ?? null,
+              });
+              if (!ident.seguro) {
+                emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre, identificacion: it.id,
+                         persona: ident.id, personaNombre: ident.nombre, similitud: ident.similitud });
+                log(`${c.id}: ¿es ${ident.nombre}? (${ident.similitud}, umbral ${ident.umbral}) · por confirmar`);
+              }
             }
 
             emitir(ev);
@@ -1009,6 +1046,46 @@ http.createServer(async (req, res) => {
       } catch (e) { json(res, { error: e.message }, 400); }
     });
     return;
+  }
+
+  // --- Identificaciones: el historial y las dudas por confirmar ----------
+  if (ruta === '/api/v1/identificaciones' && req.method === 'GET') {
+    if (!identificaciones) return json(res, { activo: false, items: [], pendientes: 0 });
+    const estado = url.searchParams.get('estado') || null;
+    const n = Math.min(200, Number(url.searchParams.get('n')) || 50);
+    return json(res, { activo: true, pendientes: identificaciones.pendientes,
+                       margen: MARGEN_DUDA, items: identificaciones.listar({ estado, n }) });
+  }
+
+  // Resolver una duda: «sí es X», «es otra persona registrada» o «no es nadie».
+  const mid = ruta.match(/^\/api\/v1\/identificaciones\/([0-9a-f]+)$/);
+  if (mid && req.method === 'POST') {
+    if (!identificaciones || !registro) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    try {
+      const { accion, persona } = JSON.parse(await leerCuerpo(req));
+      const it = identificaciones.obtener(mid[1]);
+      if (!it) return json(res, { error: 'identificación no encontrada' }, 404);
+      if (it.estado !== 'pendiente') return json(res, { error: 'esa identificación ya se resolvió' }, 409);
+
+      if (accion === 'rechazar') {
+        const r = identificaciones.resolver(it.id, 'rechazada');
+        log(`identificación ${it.id} rechazada (no era ${it.candidato.nombre})`);
+        return json(res, { ok: true, identificacion: r });
+      }
+
+      // confirmar = es el candidato; otra = es otra persona registrada
+      const pid = accion === 'confirmar' ? it.candidato.id : persona;
+      const p = registro.persona(pid);
+      if (!p) return json(res, { error: 'esa persona no está registrada' }, 400);
+      if (!it.huella) return json(res, { error: 'la huella de esa identificación ya no está' }, 409);
+
+      // La cara de la duda pasa a ser una toma más de esa persona: así aprende.
+      const toma = registro.alta(p.id, p.nombre, Float32Array.from(it.huella), p.rol ? { rol: p.rol } : {});
+      const r = identificaciones.resolver(it.id, 'confirmada', p);
+      emitir({ tipo: 'identidad_confirmada', identificacion: it.id, persona: p.id, personaNombre: p.nombre });
+      log(`identificación ${it.id} confirmada: ${p.nombre} (ahora ${toma.tomas} tomas)`);
+      return json(res, { ok: true, identificacion: r, persona: toma });
+    } catch (e) { return json(res, { error: e.message }, 400); }
   }
 
   // Alta con foto subida. La imagen llega en base64 dentro del JSON (el panel la

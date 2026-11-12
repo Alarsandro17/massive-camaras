@@ -194,6 +194,9 @@ export class Clips extends Almacen {
    * clip en curso se queda a medias y sin índice, y ningún reproductor lo
    * abre. También suelta su anillo, que son varios MB de frames en RAM.
    */
+  /** El archivo del clip que se está grabando ahora en esa cámara, o null. */
+  enCurso(camaraId) { return this.porCamara.get(camaraId)?.archivo ?? null; }
+
   cerrarTodoDe(camaraId) {
     const e = this.porCamara.get(camaraId);
     if (!e) return;

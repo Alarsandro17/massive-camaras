@@ -116,6 +116,30 @@
 
   main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 60px; }
 
+  /* ------------------------------------------------- identificaciones */
+  .filtros-ident { display: flex; gap: 6px; margin: 4px 0 12px; }
+  .filtros-ident button { font-size: 13px; padding: 5px 12px; border-radius: 999px; }
+  .filtros-ident button.activo {
+    font-weight: 600; border-color: color-mix(in srgb, var(--serie-1) 45%, transparent);
+    background: color-mix(in srgb, var(--serie-1) 12%, transparent);
+  }
+  .ident { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--borde); }
+  .ident:first-child { border-top: 0; }
+  .ident .foto {
+    width: 144px; flex: none; aspect-ratio: 16/9; border-radius: 6px; object-fit: cover;
+    background: color-mix(in srgb, var(--tinta) 8%, transparent);
+  }
+  .ident .q { font-weight: 600; }
+  .ident .h { font-size: 12px; color: var(--tinta-3); margin-top: 2px; }
+  .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
+  .ident .acc select { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); }
+  .etq { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-left: 6px; font-weight: 600; }
+  .etq.reconocida, .etq.confirmada { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .etq.pendiente { background: color-mix(in srgb, #e0a000 18%, transparent); color: #a06d00; }
+  .etq.rechazada { background: color-mix(in srgb, var(--tinta) 8%, transparent); color: var(--tinta-3); }
+  @media (max-width: 560px) { .ident { flex-direction: column; } .ident .foto { width: 100%; } }
+
   /* ------------------------------------------------- sub-navegación */
   /* Barra fija bajo la cabecera: una sola página muy larga se recorre mejor
      con un índice. No esconde secciones —el vídeo y los recuadros siguen
@@ -437,6 +461,7 @@
     <a href="#secFlujo">Flujo</a>
     <a href="#secCamaras">Cámaras</a>
     <a href="#tarjetaPersonas">Personas</a>
+    <a href="#tarjetaIdent">Identificaciones</a>
     <a href="#tarjetaMomentos">Momentos</a>
     <a href="#tarjetaClips">Clips</a>
   </nav>
@@ -513,6 +538,19 @@
         <button id="btnRegistrar" class="chico">Registrar</button>
       </div>
       <div id="listaPersonas"><div class="vacio">—</div></div>
+    </div>
+
+    <div class="tarjeta" id="tarjetaIdent" style="margin-top:18px">
+      <div class="titulo-fila">
+        <h2>Identificaciones</h2>
+        <span class="crece"></span>
+        <span id="identNota" style="font-size:13px;color:var(--tinta-3)"></span>
+      </div>
+      <div class="filtros-ident">
+        <button data-filtro="pendiente" class="activo">Por confirmar <span id="identCuenta"></span></button>
+        <button data-filtro="">Todas</button>
+      </div>
+      <div id="listaIdent"><div class="vacio">—</div></div>
     </div>
 
     <div class="tarjeta" id="tarjetaMomentos" style="margin-top:18px">
@@ -694,6 +732,20 @@
         no comprueba quién es la persona, y una foto mostrada a la cámara también
         puede reconocerse.</small>
     </div>
+  </div>
+</div>
+
+<!-- ================================== TRAMO DE VÍDEO de una identificación -->
+<div id="veloTramo" class="velo oculto">
+  <div class="caja ficha" style="max-width:720px">
+    <div class="titulo-fila" style="margin-bottom:8px">
+      <h2 id="tramoTitulo">Tramo de vídeo</h2>
+      <span class="crece"></span>
+      <button id="btnCerrarTramo" class="chico">Cerrar</button>
+    </div>
+    <video id="tramoVideo" controls playsinline style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>
+    <img id="tramoFoto" alt="" class="oculto" style="width:100%;border-radius:8px">
+    <small id="tramoNota"></small>
   </div>
 </div>
 
@@ -952,7 +1004,7 @@ function escuchar() {
       if (eventos.length > 500) eventos.pop();
       pintarFlujo(); pintarCifras(); pintarGrafico();
       // La imagen tarda un instante en escribirse en disco tras el evento.
-      if (e.tipo === 'cruce') setTimeout(() => { cargarMomentos(); cargarClips(); }, 1200);
+      if (e.tipo === 'cruce') setTimeout(() => { cargarMomentos(); cargarClips(); cargarIdentificaciones?.(); }, 1200);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
       const i = camaras.findIndex(x => x.id === c.id);
@@ -1595,6 +1647,141 @@ async function quitarPersona(id) {
 }
 
 $('#btnRegistrar')?.addEventListener('click', () => abrirPersona(null));
+
+/* ==========================================================================
+   IDENTIFICACIONES · el historial y las dudas por confirmar
+
+   Cuando alguien cruza y su cara se parece a una persona registrada pero NO
+   lo bastante, el aparato no le pone nombre: lo deja aquí «por confirmar».
+   Quien mira decide, viendo la foto del momento y el tramo de vídeo:
+     · «Sí, es X»            la cara pasa a ser una toma más de X (aprende)
+     · «Es otra persona»     la toma va a esa otra persona registrada
+     · «No es nadie»         se descarta la huella
+   ========================================================================== */
+let identFiltro = 'pendiente';
+let identItems = [];
+
+const horaCorta = ts => {
+  const d = new Date(ts);
+  return d.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' }) + ' · ' +
+         d.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
+const nombreEstado = { reconocida: 'reconocida', pendiente: 'por confirmar', confirmada: 'confirmada', rechazada: 'no era' };
+
+async function cargarIdentificaciones() {
+  if (DEMO) return;
+  const lista = $('#listaIdent');
+  if (!lista) return;
+  try {
+    const q = identFiltro ? `?estado=${identFiltro}&n=60` : '?n=60';
+    const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones${q}`, { cache: 'no-store' });
+    const d = await r.json();
+    if (!d.activo) { lista.innerHTML = '<div class="vacio">Reconocimiento facial desactivado.</div>'; return; }
+    identItems = d.items || [];
+    $('#identCuenta').textContent = d.pendientes ? `(${d.pendientes})` : '';
+    $('#identNota').textContent = d.pendientes ? `${d.pendientes} por confirmar` : '';
+  } catch {
+    lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>';
+    return;
+  }
+  if (!identItems.length) {
+    lista.innerHTML = `<div class="vacio">${identFiltro === 'pendiente'
+      ? 'Nada por confirmar. Aparecen aquí las caras que se parecen a alguien registrado pero no lo bastante.'
+      : 'Todavía no se ha identificado a nadie.'}</div>`;
+    return;
+  }
+  // Opciones para «es otra persona»: todas las registradas.
+  const otras = p => personasReg.filter(x => x.id !== p).map(x =>
+    `<option value="${esc(x.id)}">${esc(x.nombre)}</option>`).join('');
+
+  lista.innerHTML = identItems.map(i => {
+    const foto = i.captura
+      ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(i.captura)}">`
+      : '<div class="foto"></div>';
+    const quien = i.asignada?.nombre || i.candidato?.nombre || '—';
+    const titulo = i.estado === 'pendiente' ? `¿Es ${esc(i.candidato.nombre)}?` : esc(quien);
+    const acciones = i.estado === 'pendiente' ? `
+        <button data-acc="confirmar" class="principal" style="width:auto">Sí, es ${esc(i.candidato.nombre)}</button>
+        ${otras(i.candidato.id) ? `<select data-otra><option value="">Es otra persona…</option>${otras(i.candidato.id)}</select>` : ''}
+        <button data-acc="rechazar">No es nadie registrado</button>` : '';
+    return `
+      <div class="ident" data-id="${esc(i.id)}">
+        ${foto}
+        <div style="flex:1;min-width:0">
+          <div class="q">${titulo}<span class="etq ${i.estado}">${nombreEstado[i.estado] || i.estado}</span></div>
+          <div class="h">${esc(i.nombreCamara || i.camara)} · ${horaCorta(i.ts)} · parecido ${(+i.similitud).toFixed(2)} (pide ${(+i.umbral).toFixed(2)})</div>
+          <div class="acc">
+            ${acciones}
+            <button data-tramo ${i.clip || i.captura ? '' : 'disabled'}>Ver tramo</button>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  lista.querySelectorAll('.ident').forEach(fila => {
+    const id = fila.dataset.id;
+    fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
+    fila.querySelector('[data-otra]')?.addEventListener('change', e => { if (e.target.value) resolverIdent(id, 'otra', e.target.value); });
+    fila.querySelector('[data-tramo]')?.addEventListener('click', () => verTramo(identItems.find(x => x.id === id)));
+  });
+}
+
+async function resolverIdent(id, accion, persona = null) {
+  const it = identItems.find(x => x.id === id);
+  if (accion === 'otra') {
+    const p = personasReg.find(x => x.id === persona);
+    if (!confirm(`¿Era ${p?.nombre || persona}?\n\nSu cara de este momento se añadirá como una toma más de esa persona.`)) return cargarIdentificaciones();
+  }
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones/${encodeURIComponent(id)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accion, ...(persona ? { persona } : {}) }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(d.error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  await cargarPersonas();          // cambió el número de tomas
+  await cargarIdentificaciones();
+}
+
+function verTramo(i) {
+  if (!i) return;
+  const v = $('#tramoVideo'), img = $('#tramoFoto'), nota = $('#tramoNota');
+  $('#tramoTitulo').textContent = `${i.asignada?.nombre || i.candidato?.nombre || 'Persona'} · ${horaCorta(i.ts)}`;
+  nota.textContent = '';
+  img.classList.add('oculto'); v.classList.remove('oculto');
+  // Si el clip no carga (todavía se está grabando, o ya se borró por
+  // antigüedad), al menos la foto del momento del cruce.
+  const sinClip = t => {
+    v.classList.add('oculto');
+    if (i.captura) {
+      img.src = `${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(i.captura)}`;
+      img.classList.remove('oculto');
+    }
+    nota.textContent = t;
+  };
+  if (i.clip) {
+    v.onerror = () => sinClip('El vídeo todavía se está guardando o ya se borró (se conservan unos días). Esta es la foto del momento.');
+    v.src = `${APARATO_BASE}/api/v1/clips/${encodeURIComponent(i.clip)}`;
+    nota.textContent = 'El tramo incluye unos segundos antes y después de que la persona cruzara.';
+  } else sinClip('No se grabó vídeo de este momento. Esta es la foto del cruce.');
+  $('#veloTramo').classList.remove('oculto');
+}
+function cerrarTramo() {
+  const v = $('#tramoVideo');
+  v.pause(); v.removeAttribute('src'); v.load();
+  $('#veloTramo').classList.add('oculto');
+}
+
+document.querySelectorAll('.filtros-ident button').forEach(b => b.addEventListener('click', () => {
+  identFiltro = b.dataset.filtro;
+  document.querySelectorAll('.filtros-ident button').forEach(x => x.classList.toggle('activo', x === b));
+  cargarIdentificaciones();
+}));
+$('#btnCerrarTramo')?.addEventListener('click', cerrarTramo);
+$('#veloTramo')?.addEventListener('click', e => { if (e.target.id === 'veloTramo') cerrarTramo(); });
+// Las dudas llegan en cualquier momento: se mira cada 15 s, además de tras cada cruce.
+cargarIdentificaciones();
+setInterval(() => { if (!document.hidden) cargarIdentificaciones(); }, 15000);
 
 /* Sub-navegación: la altura de la cabecera cambia con el tema y el ancho, así
    que se mide en vez de suponerla; y la sección actual se marca con un

@@ -66,6 +66,12 @@ export class Registro {
 
   identificar(huella, umbral) { return this.catalogo.buscar(huella, umbral); }
 
+  /** La persona más parecida, esté o no por encima del umbral. Para las dudas. */
+  candidato(huella) { return this.catalogo.buscar(huella, -Infinity); }
+
+  /** Una persona registrada por su id, o null. */
+  persona(id) { return this.lista().find(p => p.id === id) || null; }
+
   lista() {
     return [...this.catalogo.personas.values()].map(p => ({
       id: p.id, nombre: p.nombre, rol: p.rol, tomas: p.huellas.length, alta: p.alta,
