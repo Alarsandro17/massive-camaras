@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Identificaciones, clasificar, publica } from './reconocimiento/identificaciones.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
+import { Visitantes } from './reconocimiento/visitantes.mjs';
 
 let fallos = 0;
 const ok = (c, t, x = '') => { console.log(`  ${c ? 'OK   ' : 'FALLA'} ${t}${x ? '  ' + x : ''}`); if (!c) fallos++; };
@@ -17,8 +18,18 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ident-'));
 
 /** Huella unitaria de 128 dimensiones, como SFace. */
 function huella(semilla) {
+  // Pseudoaleatoria (mulberry32) y reproducible. Con senos de semillas cercanas
+  // dos «caras distintas» salían parecidas entre sí, cosa que no pasa con
+  // huellas reales: dos al azar de 128 dimensiones casi no se parecen.
+  let a = semilla * 2654435761 >>> 0;
+  const azar = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a; t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5;
+  };
   const v = new Float32Array(128);
-  for (let i = 0; i < 128; i++) v[i] = Math.sin(semilla * 13.7 + i * 0.91);
+  for (let i = 0; i < 128; i++) v[i] = azar();
   const n = Math.hypot(...v);
   return v.map(x => x / n);
 }
@@ -97,6 +108,46 @@ ok(viejo.listar({ n: 99 }).length === 3, 'se queda con las últimas `maximo`');
 viejo.agregar({ ts: new Date(Date.now() - 9 * 86400000).toISOString(), camara: 'x', estado: 'pendiente',
   candidato: { id: 'a', nombre: 'A' }, similitud: 0.3, umbral: 0.363, huella: huella(3) });
 ok(viejo.pendientes === 0, 'una duda de hace 9 días se borra, con su huella');
+
+console.log('\nVisitantes: personas sin nombre');
+{
+  const vis = new Visitantes(path.join(dir, 'vis.json'));
+  const cara = huella(21);
+  const v1 = vis.nuevo(cara, { camara: 'panda', captura: 'a.jpg' });
+  ok(v1.id === 'v1' && v1.alias === 'Visitante 1' && v1.veces === 1, 'la primera cara nueva es Visitante 1');
+  ok(!('huellas' in v1) && v1.tomas === 1, 'lo público no lleva las huellas');
+
+  // La misma persona otra vez, con otra luz (parecido 0,6).
+  const otraVez = parecida(cara, 0.6, 5);
+  const b = vis.buscar(otraVez, 0.363);
+  ok(b?.visitante.id === 'v1', 'si vuelve, se la reconoce como Visitante 1', String(b?.similitud));
+  const v1b = vis.visto('v1', otraVez, b.similitud, { captura: 'b.jpg' });
+  ok(v1b.veces === 2 && v1b.captura === 'b.jpg', 'cuenta las veces y guarda la foto más reciente');
+  ok(v1b.tomas === 2, 'una toma distinta (0,6) se añade: ayuda a reconocerla mejor');
+  vis.visto('v1', parecida(cara, 0.95, 6), 0.95);
+  ok(vis.obtener('v1').huellas.length === 2, 'una casi idéntica (0,95) no se añade: no aporta');
+
+  ok(vis.buscar(huella(77), 0.363) === null, 'una cara distinta no se confunde con Visitante 1');
+  const v2 = vis.nuevo(huella(77));
+  ok(v2.alias === 'Visitante 2', 'la siguiente persona nueva es Visitante 2');
+
+  const re = new Visitantes(path.join(dir, 'vis.json'));
+  ok(re.tamano === 2 && re.obtener('v1').veces === 3 && re.buscar(otraVez, 0.363)?.visitante.id === 'v1', 'sobrevive a un reinicio y sigue reconociendo');
+  ok(re.nuevo(huella(90)).alias === 'Visitante 3', 'la numeración continúa tras reiniciar (no reutiliza números)');
+
+  // Guardar el rostro: las huellas pasan al registro y la persona se reconoce por su nombre.
+  const reg2 = new Registro(path.join(dir, 'personas2.json'));
+  let p;
+  for (const h of re.obtener('v1').huellas) p = reg2.alta('carlos', 'Carlos', h);
+  re.olvidar('v1');
+  ok(p.tomas === 2, 'guardar pasa todas sus huellas como tomas', String(p.tomas));
+  ok(reg2.identificar(parecida(cara, 0.6, 8), 0.363)?.nombre === 'Carlos', 'desde entonces se le reconoce por su nombre');
+  ok(re.obtener('v1') === null, 'y deja de ser visitante');
+
+  const viejo = new Visitantes(path.join(dir, 'vis-viejo.json'), { dias: 14 });
+  viejo.nuevo(huella(3), { ts: new Date(Date.now() - 20 * 86400000).toISOString() });
+  ok(new Visitantes(path.join(dir, 'vis-viejo.json'), { dias: 14 }).tamano === 0, 'se olvida a quien no vuelve en 14 días');
+}
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(fallos ? `\n${fallos} comprobación(es) fallaron.\n` : '\nTodo bien.\n');

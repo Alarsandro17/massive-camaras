@@ -25,6 +25,7 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
+import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
@@ -59,6 +60,13 @@ const identificaciones = cfgRostros.activo
   : null;
 // Cuánto por debajo del umbral se pregunta en vez de descartar.
 const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
+// Personas sin nombre: cada cara nueva recibe un número y se la reconoce si vuelve.
+const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
+  ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14 })
+  : null;
+// Ancho mínimo de la cara (px, en el letterbox de 640) para identificar. Con
+// menos, la huella es floja y confunde a unos con otros.
+const CARA_MIN = cfgRostros.caraMin ?? 40;
 
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
@@ -312,23 +320,83 @@ const saltoCaras = (c) =>
  * Que no haya coincidencia NO es un error: la mayoría de la gente que pasa
  * por un lobby no está dada de alta, y así debe ser.
  */
-async function identificar(est, pistaId) {
-  if (!rostros?.activo || !registro?.tamano) return null;
-  const cara = est.mejorCara?.tomar(pistaId);
-  if (!cara) return null;
-  try {
-    // La huella se saca del letterbox, el mismo espacio donde se detectó la
-    // cara. Sacarla del frame aplastado daría un vector que no se parece ni
-    // a la misma persona (medido: 0.28, con umbral 0.363).
-    const h = await rostros.huella(est.lb, cara);
-    const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
+async function identificarPista(est, c, pista, cara, frame, pistas) {
+  // UNA vez por persona, en cuanto se le ve bien la cara, y con la huella
+  // sacada del MISMO fotograma en que se detectó esa cara.
+  //
+  // Antes se identificaba al cruzar la línea, con la mejor cara guardada de un
+  // fotograma anterior pero recortada del letterbox ACTUAL: si la persona se
+  // había movido, la huella salía de un recorte desplazado y no se parecía a
+  // nadie. Además, quien no cruzaba nunca recibía identidad.
+  //
+  //   1. ¿Es alguien registrado?       → persona, o «por confirmar» si duda
+  //   2. Si no, ¿es un visitante visto?  → el mismo número de antes
+  //   3. Si no                          → visitante nuevo
+  const ts = new Date().toISOString();
+  let h;
+  try { h = await rostros.huella(est.lb, cara); }
+  catch (e) { log('reconocimiento falló:', e.message); return null; }
+  const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
+
+  let r = null, hallado = null;
+  if (registro?.tamano) {
     const mejor = registro.candidato(h);
     const estado = clasificar(mejor?.similitud, umbral, MARGEN_DUDA);
-    if (!estado) return null;
-    // seguro=false: se parece, pero no lo bastante para ponerle nombre solo.
-    return { ...mejor, seguro: estado === 'reconocida', estado, umbral, huella: h };
-  } catch (e) { log('reconocimiento falló:', e.message); return null; }
+    if (estado) r = { tipo: estado === 'reconocida' ? 'persona' : 'pendiente', estado,
+                      id: mejor.id, nombre: mejor.nombre, similitud: mejor.similitud };
+  }
+  if (!r && visitantes) {
+    hallado = visitantes.buscar(h, cfgRostros.umbralVisitante ?? umbral);
+    r = { tipo: 'visitante', estado: 'visitante', nuevo: !hallado, similitud: hallado?.similitud ?? null };
+  }
+  if (!r) return null;
+
+  // La foto del momento: para poder ver a quién se refiere cada identificación.
+  const anc = c.ancho || 640, alt = c.alto || 360;
+  const captura = capturas ? capturas.guardar(frame, {
+    camara: c.id, nombre: c.nombre, ts, sentido: 'aparece', pista: pista.id,
+    persona: r.tipo === 'persona' ? r.id : null, personaNombre: r.tipo === 'persona' ? r.nombre : null,
+    aforo: est.linea.entradas - est.linea.salidas,
+    cajas: pistas.map(p => ({ id: p.id, cruza: p.id === pista.id,
+      x: p.caja.x / anc, y: p.caja.y / alt, w: p.caja.w / anc, h: p.caja.h / alt })),
+  }) : null;
+
+  if (r.tipo === 'visitante') {
+    const v = hallado
+      ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, { ts, camara: c.id, captura })
+      : visitantes.nuevo(h, { ts, camara: c.id, captura });
+    r.id = v.id; r.nombre = v.alias; r.veces = v.veces;
+  }
+
+  identificaciones?.agregar({
+    ts, camara: c.id, nombreCamara: c.nombre, pista: pista.id,
+    estado: r.estado, candidato: { id: r.id, nombre: r.nombre },
+    similitud: r.similitud, umbral, veces: r.veces, nuevo: r.nuevo,
+    huella: r.estado === 'pendiente' ? h : null,     // solo la duda la necesita
+    captura, clip: clips?.enCurso?.(c.id) ?? null,
+  });
+
+  est.ident.set(pista.id, r);
+  // La etiqueta que el panel pone sobre la caja en vivo.
+  est.identidades.set(pista.id, r.tipo === 'pendiente' ? `¿${r.nombre}?` : r.nombre);
+
+  if (r.tipo === 'pendiente') {
+    emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre,
+             persona: r.id, personaNombre: r.nombre, similitud: r.similitud });
+    log(`${c.id}: ¿es ${r.nombre}? (${r.similitud}, umbral ${umbral}) · por confirmar`);
+  } else if (r.tipo === 'persona') {
+    log(`${c.id}: ${r.nombre} (${r.similitud})`);
+  } else {
+    log(`${c.id}: ${r.nombre} · ${r.nuevo ? 'nuevo' : `visto ${r.veces} veces (${r.similitud})`}`);
+  }
+  return r;
 }
+
+/** ¿El centro de la caja `a` cae dentro de la caja `b`? */
+const centroDentro = (a, b) => {
+  const x = a.x + a.w / 2, y = a.y + a.h / 2;
+  return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+};
 
 /** Alta desde la cámara: la persona se pone delante y se registra en vivo. */
 async function altaDesdeCamara(est, id, nombre, extra) {
@@ -386,6 +454,8 @@ function arrancarCamara(c) {
     // mientras la pista exista, para que el visor pueda rotular la caja sin
     // volver a reconocer en cada frame.
     identidades: new Map(),
+    // Quién es cada pista (persona, duda o visitante). Se decide una vez.
+    ident: new Map(),
     nFrame: 0,
     rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
   };
@@ -495,6 +565,28 @@ function arrancarCamara(c) {
             est.mejorCara.observar(
               caras.map(f => ({ ...f, caja: deLetterbox(f.caja, est.lbInfo) })), pistas);
             est.mejorCara.podar(pistas.map(p => p.id));
+
+            // Identificar a cada persona en cuanto se le ve bien la cara. La
+            // cara y el letterbox son de ESTE fotograma, así que la huella sale
+            // bien alineada. Una sola vez por pista.
+            if (registro || visitantes) {
+              for (const p of pistas) {
+                if (est.ident.has(p.id) || p.objeto || p.score < (c.umbral ?? 0.5)) continue;
+                const cara = caras.find(f => f.caja.w >= CARA_MIN &&
+                                             centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
+                if (!cara) continue;
+                const r = await identificarPista(est, c, p, cara, frame, pistas);
+                if (!r) est.ident.set(p.id, { tipo: 'nada' });   // no reintentar en cada pasada
+              }
+            }
+          }
+
+          // Se olvida la identidad de las pistas que el rastreador ya soltó del
+          // todo (ni activas ni en su memoria de oclusiones). Mientras sigan
+          // ahí, quien pasa tras una columna vuelve con la misma identidad.
+          if (est.ident.size) {
+            const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
+            for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
           }
 
           for (const cr of cruces) {
@@ -508,13 +600,13 @@ function arrancarCamara(c) {
             // El cruce es el momento de identificar: una sola vez por persona,
             // no una vez por frame. Esa diferencia es la que hace que esto
             // quepa en la CPU que sobra.
-            const ident = await identificar(est, cr.id);
-            // Solo se le pone nombre si el sistema está seguro. Una duda no es
-            // una identificación: se guarda aparte para que alguien la confirme.
-            const quien = ident?.seguro ? ident : null;
-            if (ident && !ident.seguro) {
+            // Quién es se decidió al aparecer (identificarPista); aquí solo se
+            // anota en el evento. Una duda no es una identificación.
+            const ident = est.ident.get(cr.id) || null;
+            const quien = ident?.tipo === 'persona' ? ident : null;
+            if (ident?.tipo === 'pendiente')
               ev.dudosa = { persona: ident.id, personaNombre: ident.nombre, similitud: ident.similitud };
-            }
+            if (ident?.tipo === 'visitante') { ev.visitante = ident.id; ev.visitanteAlias = ident.nombre; }
             if (quien) {
               ev.persona = quien.id;
               ev.personaNombre = quien.nombre;
@@ -540,24 +632,6 @@ function arrancarCamara(c) {
                   w: p.caja.w / anc, h: p.caja.h / alt,
                 })),
               });
-            }
-
-            // El historial: la foto del momento y el clip donde se ve a la persona.
-            if (ident && identificaciones) {
-              const it = identificaciones.agregar({
-                camara: c.id, nombreCamara: c.nombre, pista: cr.id,
-                estado: ident.estado,
-                candidato: { id: ident.id, nombre: ident.nombre },
-                similitud: ident.similitud, umbral: ident.umbral,
-                huella: ident.huella,
-                captura: ev.captura ?? null,
-                clip: clips?.enCurso?.(c.id) ?? null,
-              });
-              if (!ident.seguro) {
-                emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre, identificacion: it.id,
-                         persona: ident.id, personaNombre: ident.nombre, similitud: ident.similitud });
-                log(`${c.id}: ¿es ${ident.nombre}? (${ident.similitud}, umbral ${ident.umbral}) · por confirmar`);
-              }
             }
 
             emitir(ev);
@@ -1046,6 +1120,52 @@ http.createServer(async (req, res) => {
       } catch (e) { json(res, { error: e.message }, 400); }
     });
     return;
+  }
+
+  // --- Visitantes: personas sin nombre que el sistema reconoce -----------
+  if (ruta === '/api/v1/visitantes' && req.method === 'GET') {
+    if (!visitantes) return json(res, { activo: false, visitantes: [] });
+    return json(res, { activo: true, dias: visitantes.dias,
+                       visitantes: visitantes.listar(Math.min(300, Number(url.searchParams.get('n')) || 60)) });
+  }
+
+  const mvis = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)(\/guardar)?$/);
+  // Guardar el rostro: el visitante pasa a ser una persona registrada, con
+  // todas sus huellas como tomas, y desde entonces se le reconoce por su nombre.
+  if (mvis && mvis[2] && req.method === 'POST') {
+    if (!visitantes || !registro) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    try {
+      const { nombre, rol } = JSON.parse(await leerCuerpo(req));
+      const v = visitantes.obtener(mvis[1]);
+      if (!v) return json(res, { error: 'ese visitante ya no está (se olvida a quien no vuelve)' }, 404);
+      const n = String(nombre || '').trim();
+      if (!n) return json(res, { error: 'falta el nombre' }, 400);
+      const pid = n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      if (!pid) return json(res, { error: 'el nombre necesita letras o números' }, 400);
+      if (registro.persona(pid))
+        return json(res, { error: `ya hay una persona registrada como «${n}»; distingue el nombre (por ejemplo con el apellido)` }, 409);
+
+      let p;
+      for (const h of v.huellas) p = registro.alta(pid, n, h, rol ? { rol } : {});
+      visitantes.olvidar(v.id);
+      // Quien esté ahora mismo en cámara con ese número pasa a tener nombre.
+      for (const e of camaras.values())
+        for (const [k, x] of e.ident)
+          if (x.tipo === 'visitante' && x.id === v.id) {
+            e.ident.set(k, { ...x, tipo: 'persona', estado: 'reconocida', id: pid, nombre: n });
+            e.identidades.set(k, n);
+          }
+      emitir({ tipo: 'persona_registrada', persona: pid, personaNombre: n, origen: 'visitante' });
+      log(`${v.alias} guardado como «${n}» (${p.tomas} tomas)`);
+      return json(res, { ok: true, persona: p });
+    } catch (e) { return json(res, { error: e.message }, 400); }
+  }
+
+  if (mvis && !mvis[2] && req.method === 'DELETE') {
+    if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    const ok = visitantes.olvidar(mvis[1]);
+    return json(res, ok ? { ok: true } : { error: 'visitante no encontrado' }, ok ? 200 : 404);
   }
 
   // --- Identificaciones: el historial y las dudas por confirmar ----------

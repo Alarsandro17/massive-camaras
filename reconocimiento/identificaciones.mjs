@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const ESTADOS = ['reconocida', 'pendiente', 'confirmada', 'rechazada'];
+export const ESTADOS = ['reconocida', 'pendiente', 'confirmada', 'rechazada', 'visitante'];
 
 export class Identificaciones {
   /**
@@ -76,6 +76,8 @@ export class Identificaciones {
       huella: e.estado === 'pendiente' && e.huella ? Array.from(e.huella) : null,
       captura: e.captura ?? null,
       clip: e.clip ?? null,
+      // Visitantes: cuántas veces se le ha visto, y si es la primera.
+      ...(e.estado === 'visitante' ? { veces: e.veces ?? 1, nuevo: !!e.nuevo } : {}),
     };
     this.items.push(item);
     this._podar();

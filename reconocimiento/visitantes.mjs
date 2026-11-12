@@ -1,0 +1,140 @@
+// MASSIVE CAMARAS · visitantes: personas sin nombre que el sistema reconoce
+//
+// La mayoría de la gente que pasa por delante de una cámara no está registrada
+// ni lo va a estar. Aun así es útil saber que «es la misma persona de hace un
+// rato» o «este ya vino tres veces esta semana». Para eso, a cada cara nueva se
+// le da un identificador propio —Visitante 1, Visitante 2…— y se guarda su
+// huella. Si vuelve, se la reconoce por ese número.
+//
+// Si alguien quiere, puede GUARDAR el rostro de un visitante con un nombre: sus
+// huellas pasan al registro de personas y desde entonces se le reconoce por su
+// nombre (ver la ruta POST /api/v1/visitantes/:id/guardar).
+//
+// PRIVACIDAD. Esto guarda la huella de gente que no ha dado su nombre ni su
+// permiso, así que se recorta lo que se puede:
+//  - solo números (la huella), nunca la imagen;
+//  - pocas huellas por visitante (las justas para reconocerlo);
+//  - se olvida sola a quien no vuelve en `dias` (14 por defecto);
+//  - se queda en el aparato, como el resto de datos de caras.
+// Que haga falta avisar en el local de que hay reconocimiento facial es una
+// cuestión legal (Ley 29733) que este código no resuelve.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const coseno = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+export class Visitantes {
+  /**
+   * @param {string} archivo  JSON donde persistir
+   * @param {object} op
+   * @param {number} op.dias      se olvida a quien no vuelve en estos días (def. 14)
+   * @param {number} op.maximo    visitantes que se conservan como mucho (def. 500)
+   * @param {number} op.tomasMax  huellas por visitante (def. 5)
+   */
+  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 5 } = {}) {
+    this.archivo = archivo;
+    this.dias = dias;
+    this.maximo = maximo;
+    this.tomasMax = tomasMax;
+    this.items = new Map();
+    this.siguiente = 1;
+    try {
+      const d = JSON.parse(fs.readFileSync(archivo, 'utf8'));
+      this.siguiente = d.siguiente || 1;
+      for (const v of d.visitantes || []) this.items.set(v.id, { ...v, huellas: v.huellas.map(h => Float32Array.from(h)) });
+    } catch { /* no existe todavía */ }
+    this._podar();
+  }
+
+  _guardar() {
+    fs.mkdirSync(path.dirname(this.archivo), { recursive: true });
+    const tmp = this.archivo + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({
+      version: 1, siguiente: this.siguiente,
+      visitantes: [...this.items.values()].map(v => ({ ...v, huellas: v.huellas.map(h => Array.from(h)) })),
+    }));
+    fs.renameSync(tmp, this.archivo);
+  }
+
+  _podar() {
+    const limite = Date.now() - this.dias * 86400000;
+    for (const [id, v] of this.items) if (Date.parse(v.ultima) < limite) this.items.delete(id);
+    if (this.items.size > this.maximo) {
+      // Sobran: se van los que hace más que no vienen.
+      const orden = [...this.items.values()].sort((a, b) => Date.parse(a.ultima) - Date.parse(b.ultima));
+      for (const v of orden.slice(0, this.items.size - this.maximo)) this.items.delete(v.id);
+    }
+  }
+
+  /** El visitante más parecido si supera el umbral, o null. */
+  buscar(huella, umbral) {
+    let mejor = null;
+    for (const v of this.items.values())
+      for (const h of v.huellas) {
+        const s = coseno(huella, h);
+        if (!mejor || s > mejor.similitud) mejor = { visitante: v, similitud: s };
+      }
+    if (!mejor || mejor.similitud < umbral) return null;
+    mejor.similitud = +mejor.similitud.toFixed(4);
+    return mejor;
+  }
+
+  /** Una cara que no se parece a nadie: visitante nuevo. */
+  nuevo(huella, meta = {}) {
+    const n = this.siguiente++;
+    const ahora = meta.ts || new Date().toISOString();
+    const v = {
+      id: `v${n}`, numero: n, alias: `Visitante ${n}`,
+      huellas: [Float32Array.from(huella)],
+      primera: ahora, ultima: ahora, veces: 1,
+      camara: meta.camara ?? null, captura: meta.captura ?? null,
+    };
+    this.items.set(v.id, v);
+    this._podar();
+    this._guardar();
+    return publico(v);
+  }
+
+  /** El mismo visitante vuelve a aparecer. */
+  visto(id, huella, similitud, meta = {}) {
+    const v = this.items.get(id);
+    if (!v) return null;
+    v.ultima = meta.ts || new Date().toISOString();
+    v.veces++;
+    if (meta.camara) v.camara = meta.camara;
+    if (meta.captura) v.captura = meta.captura;
+    // Se guarda la huella nueva solo si aporta: si es casi igual a una que ya
+    // tiene (otra toma de frente con la misma luz) no ayuda a reconocerlo
+    // mejor y solo ocupa. Una de otro ángulo o con otra luz, sí.
+    if (similitud < 0.8) {
+      v.huellas.push(Float32Array.from(huella));
+      if (v.huellas.length > this.tomasMax) v.huellas.shift();
+    }
+    this._guardar();
+    return publico(v);
+  }
+
+  obtener(id) { return this.items.get(id) || null; }
+
+  olvidar(id) {
+    const ok = this.items.delete(id);
+    if (ok) this._guardar();
+    return ok;
+  }
+
+  /** Lo más reciente primero, sin huellas. */
+  listar(n = 50) {
+    return [...this.items.values()]
+      .sort((a, b) => Date.parse(b.ultima) - Date.parse(a.ultima))
+      .slice(0, n).map(publico);
+  }
+
+  get tamano() { return this.items.size; }
+}
+
+/** Todo menos las huellas. */
+export function publico(v) {
+  const { huellas, ...resto } = v;
+  return { ...resto, tomas: huellas.length };
+}

@@ -462,7 +462,6 @@
     <a href="#secCamaras">Cámaras</a>
     <a href="#tarjetaPersonas">Personas</a>
     <a href="#tarjetaIdent">Identificaciones</a>
-    <a href="#tarjetaMomentos">Momentos</a>
     <a href="#tarjetaClips">Clips</a>
   </nav>
 
@@ -548,18 +547,10 @@
       </div>
       <div class="filtros-ident">
         <button data-filtro="pendiente" class="activo">Por confirmar <span id="identCuenta"></span></button>
+        <button data-filtro="visitantes">Visitantes</button>
         <button data-filtro="">Todas</button>
       </div>
       <div id="listaIdent"><div class="vacio">—</div></div>
-    </div>
-
-    <div class="tarjeta" id="tarjetaMomentos" style="margin-top:18px">
-      <div class="titulo-fila">
-        <h2>Momentos de detección</h2>
-        <span class="crece"></span>
-        <span id="momentosNota" style="font-size:13px;color:var(--tinta-3)"></span>
-      </div>
-      <div class="tiras" id="momentos"><div class="vacio">—</div></div>
     </div>
 
     <div class="tarjeta" id="tarjetaClips" style="margin-top:18px">
@@ -1666,12 +1657,14 @@ const horaCorta = ts => {
   return d.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' }) + ' · ' +
          d.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 };
-const nombreEstado = { reconocida: 'reconocida', pendiente: 'por confirmar', confirmada: 'confirmada', rechazada: 'no era' };
+const nombreEstado = { reconocida: 'reconocida', pendiente: 'por confirmar', confirmada: 'confirmada', rechazada: 'no era', visitante: 'visitante' };
+const vecesTxt = n => n > 1 ? `visto ${n} veces` : 'primera vez';
 
 async function cargarIdentificaciones() {
   if (DEMO) return;
   const lista = $('#listaIdent');
   if (!lista) return;
+  if (identFiltro === 'visitantes') return cargarVisitantes(lista);
   try {
     const q = identFiltro ? `?estado=${identFiltro}&n=60` : '?n=60';
     const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones${q}`, { cache: 'no-store' });
@@ -1700,6 +1693,8 @@ async function cargarIdentificaciones() {
       : '<div class="foto"></div>';
     const quien = i.asignada?.nombre || i.candidato?.nombre || '—';
     const titulo = i.estado === 'pendiente' ? `¿Es ${esc(i.candidato.nombre)}?` : esc(quien);
+    const parecido = i.similitud == null ? '' : ` · parecido ${(+i.similitud).toFixed(2)} (pide ${(+i.umbral).toFixed(2)})`;
+    const etiqueta = i.estado === 'visitante' ? (i.nuevo ? 'nuevo' : vecesTxt(i.veces)) : (nombreEstado[i.estado] || i.estado);
     const acciones = i.estado === 'pendiente' ? `
         <button data-acc="confirmar" class="principal" style="width:auto">Sí, es ${esc(i.candidato.nombre)}</button>
         ${otras(i.candidato.id) ? `<select data-otra><option value="">Es otra persona…</option>${otras(i.candidato.id)}</select>` : ''}
@@ -1708,10 +1703,11 @@ async function cargarIdentificaciones() {
       <div class="ident" data-id="${esc(i.id)}">
         ${foto}
         <div style="flex:1;min-width:0">
-          <div class="q">${titulo}<span class="etq ${i.estado}">${nombreEstado[i.estado] || i.estado}</span></div>
-          <div class="h">${esc(i.nombreCamara || i.camara)} · ${horaCorta(i.ts)} · parecido ${(+i.similitud).toFixed(2)} (pide ${(+i.umbral).toFixed(2)})</div>
+          <div class="q">${titulo}<span class="etq ${i.estado === 'visitante' ? 'pendiente' : i.estado}">${etiqueta}</span></div>
+          <div class="h">${esc(i.nombreCamara || i.camara)} · ${horaCorta(i.ts)}${parecido}</div>
           <div class="acc">
             ${acciones}
+            ${i.estado === 'visitante' ? `<button data-guardar="${esc(i.candidato.id)}">Guardar rostro</button>` : ''}
             <button data-tramo ${i.clip || i.captura ? '' : 'disabled'}>Ver tramo</button>
           </div>
         </div>
@@ -1723,7 +1719,76 @@ async function cargarIdentificaciones() {
     fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
     fila.querySelector('[data-otra]')?.addEventListener('change', e => { if (e.target.value) resolverIdent(id, 'otra', e.target.value); });
     fila.querySelector('[data-tramo]')?.addEventListener('click', () => verTramo(identItems.find(x => x.id === id)));
+    fila.querySelector('[data-guardar]')?.addEventListener('click', e => guardarVisitante(e.currentTarget.dataset.guardar));
   });
+}
+
+/**
+ * Visitantes: personas sin nombre que el sistema reconoce cuando vuelven. Cada
+ * cara nueva recibe un número; si es alguien que interesa, «Guardar rostro» la
+ * pasa al registro con un nombre, y desde entonces se la reconoce por él.
+ */
+let visitantesLista = [];
+async function cargarVisitantes(lista) {
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes?n=80`, { cache: 'no-store' });
+    const d = await r.json();
+    if (!d.activo) { lista.innerHTML = '<div class="vacio">Visitantes desactivados.</div>'; return; }
+    visitantesLista = d.visitantes || [];
+    if (!visitantesLista.length) {
+      lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
+      return;
+    }
+    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Solo se guarda una huella numérica de la cara, no la foto.</small>` +
+      visitantesLista.map(v => `
+      <div class="ident" data-vis="${esc(v.id)}">
+        ${v.captura
+          ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}">`
+          : '<div class="foto"></div>'}
+        <div style="flex:1;min-width:0">
+          <div class="q">${esc(v.alias)}<span class="etq pendiente">${vecesTxt(v.veces)}</span></div>
+          <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
+          <div class="acc">
+            <button data-guardar class="principal" style="width:auto">Guardar rostro</button>
+            <button data-olvidar>Olvidar</button>
+          </div>
+        </div>
+      </div>`).join('');
+    lista.querySelectorAll('[data-vis]').forEach(fila => {
+      const id = fila.dataset.vis;
+      fila.querySelector('[data-guardar]').addEventListener('click', () => guardarVisitante(id));
+      fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
+    });
+  } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
+}
+
+async function guardarVisitante(id) {
+  if (!visitantesLista.some(x => x.id === id)) {
+    try { visitantesLista = (await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' })).json()).visitantes || []; } catch {}
+  }
+  const v = visitantesLista.find(x => x.id === id);
+  const nombre = prompt(`Guardar el rostro de ${v?.alias || 'este visitante'}.\n\nNombre de la persona:`);
+  if (!nombre || !nombre.trim()) return;
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/guardar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre: nombre.trim() }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(d.error || `El aparato respondió ${r.status}.`);
+    alert(`Guardado: ${d.persona?.nombre} (${d.persona?.tomas} toma${d.persona?.tomas === 1 ? '' : 's'}). Desde ahora se le reconoce por su nombre.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  await cargarPersonas();
+  await cargarIdentificaciones();
+}
+
+async function olvidarVisitante(id) {
+  const v = visitantesLista.find(x => x.id === id);
+  if (!confirm(`¿Olvidar a ${v?.alias || id}?\n\nSe borra su huella. Si vuelve, será un visitante nuevo.`)) return;
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  cargarIdentificaciones();
 }
 
 async function resolverIdent(id, accion, persona = null) {
@@ -2237,6 +2302,8 @@ addEventListener('keydown', e => {
    ========================================================================== */
 async function cargarMomentos() {
   const n = $('#momentos'), nota = $('#momentosNota');
+  // La sección se quitó del panel; las fotos se siguen usando en Identificaciones.
+  if (!n) return;
 
   if (DEMO) {
     n.innerHTML = '<div class="vacio">En modo demostración no hay imágenes reales.</div>';
