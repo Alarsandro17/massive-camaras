@@ -94,6 +94,42 @@ export class Identificaciones {
 
   get pendientes() { return this.items.filter(i => i.estado === 'pendiente').length; }
 
+  /**
+   * Borra todo el rastro de alguien en el historial. Olvidar a un visitante
+   * tiene que olvidarlo del todo, no solo su huella.
+   * @param {(id:string) => boolean} sobra  true para los candidatos a borrar
+   */
+  olvidarDe(sobra) {
+    const antes = this.items.length;
+    this.items = this.items.filter(i => !sobra(i.candidato?.id));
+    if (this.items.length !== antes) this._guardar();
+    return antes - this.items.length;
+  }
+
+  /** La entrada más reciente de alguien, o null. */
+  ultimaDe(candidatoId) {
+    for (let k = this.items.length - 1; k >= 0; k--)
+      if (this.items[k].candidato?.id === candidatoId) return this.items[k];
+    return null;
+  }
+
+  /**
+   * Deja UNA entrada de visitante por visita: si la misma persona aparece varias
+   * veces en menos de `seg` segundos, es la misma visita (el rastreador la perdió
+   * un instante y la reencontró). Para limpiar lo anotado antes de esta regla.
+   */
+  compactar(seg) {
+    const ultimo = new Map(), antes = this.items.length;
+    this.items = this.items.filter(i => {
+      if (i.estado !== 'visitante') return true;
+      const t = Date.parse(i.ts), u = ultimo.get(i.candidato.id);
+      ultimo.set(i.candidato.id, t);
+      return u == null || t - u > seg * 1000;
+    });
+    if (this.items.length !== antes) this._guardar();
+    return antes - this.items.length;
+  }
+
   /** Cambia el recorte de cara de una entrada por uno mejor, sin tocar lo demás. */
   actualizarCara(id, cara) {
     const i = this.obtener(id);

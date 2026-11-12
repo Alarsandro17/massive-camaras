@@ -76,6 +76,15 @@ const caras = cfgRostros.activo ? new Caras({
 const MS_MEJORA = (cfgRostros.segMejora ?? 8) * 1000;
 const coseno = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 
+// Restos de visitantes que ya no existen (olvidados a mano, o podados por no
+// volver): su historial también se va. Los ids de visitante empiezan por «v».
+if (identificaciones && visitantes) {
+  const n = identificaciones.olvidarDe(id => /^v\d+$/.test(id || '') && !visitantes.obtener(id));
+  if (n) console.log(`historial: ${n} entrada(s) de visitantes que ya no existen, borradas`);
+  const m = identificaciones.compactar(visitantes.segVisita);
+  if (m) console.log(`historial: ${m} entrada(s) repetidas de la misma visita, juntadas`);
+}
+
 // Ancho mínimo de la cara (px, en el letterbox de 640) para identificar. Con
 // menos, la huella es floja y confunde a unos con otros.
 const CARA_MIN = cfgRostros.caraMin ?? 40;
@@ -377,15 +386,23 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
   const caraArchivo = caras?.guardar(est.lb, cara.caja, { camara: c.id, pista: pista.id, ts }) ?? null;
   const clip = clips?.enCurso?.(c.id) ?? null;
 
+  let mismaVisita = false;
   if (r.tipo === 'visitante') {
+    const vecesAntes = hallado?.visitante.veces ?? 0;
     const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip };
     const v = hallado
       ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, meta)
       : visitantes.nuevo(h, meta);
     r.id = v.id; r.nombre = Visitantes.rotulo(v); r.veces = v.veces;
+    // El rastreador la perdió un instante y la reencontró: misma visita.
+    mismaVisita = !!hallado && v.veces === vecesAntes;
   }
 
-  const item = identificaciones?.agregar({
+  // Una entrada de historial por visita, no una cada vez que el rastreador
+  // reencuentra a la misma persona (medido: 59 seguidas del mismo visitante).
+  const item = mismaVisita
+    ? identificaciones?.ultimaDe(r.id)
+    : identificaciones?.agregar({
     ts, camara: c.id, nombreCamara: c.nombre, pista: pista.id,
     estado: r.estado, candidato: { id: r.id, nombre: r.nombre },
     similitud: r.similitud, umbral, veces: r.veces, nuevo: r.nuevo,
@@ -1245,7 +1262,9 @@ http.createServer(async (req, res) => {
   if (mvis && !mvis[2] && req.method === 'DELETE') {
     if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
     const ok = visitantes.olvidar(mvis[1]);
-    return json(res, ok ? { ok: true } : { error: 'visitante no encontrado' }, ok ? 200 : 404);
+    // Su rastro en el historial también: olvidar es olvidar del todo.
+    const borradas = identificaciones?.olvidarDe(id => id === mvis[1]) ?? 0;
+    return json(res, ok ? { ok: true, historialBorrado: borradas } : { error: 'visitante no encontrado' }, ok ? 200 : 404);
   }
 
   // --- Identificaciones: el historial y las dudas por confirmar ----------

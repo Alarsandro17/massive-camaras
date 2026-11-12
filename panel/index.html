@@ -190,20 +190,10 @@
   .punto.si { background: var(--ok); }
   .punto.no { background: var(--mal); }
 
-  /* ------------------------------------------------------------ gráfico */
-  .panel-graf { margin-bottom: 18px; }
+  /* ------------------------------------------------------------ títulos */
   .titulo-fila { display: flex; align-items: baseline; gap: 14px; margin-bottom: 4px; }
   h2 { font-size: 15px; margin: 0; font-weight: 650; }
-  .leyenda { display: flex; gap: 14px; font-size: 13px; color: var(--tinta-2); margin-left: auto; }
-  .leyenda i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; }
   svg { display: block; width: 100%; height: auto; overflow: visible; }
-  .eje { stroke: var(--borde); stroke-width: 1; }
-  .rejilla-y { stroke: var(--borde); stroke-width: 1; stroke-dasharray: 2 4; }
-  .tic { fill: var(--tinta-3); font-size: 11px; }
-  .barra { transition: opacity .12s; }
-  .cols:hover .barra { opacity: .45; }
-  .cols .col:hover .barra { opacity: 1; }
-  .zona { fill: transparent; }
 
   /* --------------------------------------------------------------- lista */
   .dos { grid-template-columns: 1.1fr .9fr; align-items: start; }
@@ -464,7 +454,6 @@
   <nav id="subnav" aria-label="Secciones del panel">
     <a href="#secResumen">Resumen</a>
     <a href="#tarjetaVivo">En vivo</a>
-    <a href="#secFlujo">Flujo</a>
     <a href="#secCamaras">Cámaras</a>
     <a href="#tarjetaIdent">Identificaciones</a>
     <a href="#tarjetaClips">Clips</a>
@@ -511,17 +500,6 @@
         </label>
       </div>
       <div class="mural" id="mural"><div class="vacio">—</div></div>
-    </div>
-
-    <div class="tarjeta panel-graf" id="secFlujo">
-      <div class="titulo-fila">
-        <h2>Flujo por hora · hoy</h2>
-        <div class="leyenda">
-          <span><i style="background:var(--serie-1)"></i>Entradas</span>
-          <span><i style="background:var(--serie-2)"></i>Salidas</span>
-        </div>
-      </div>
-      <div id="contGrafico"></div>
     </div>
 
     <div class="rejilla" id="secCamaras">
@@ -828,7 +806,6 @@ btnTema?.addEventListener('click', () => {
   const nuevo = ahora === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', nuevo);
   try { localStorage.setItem('tema', nuevo); } catch {}
-  pintarGrafico();   // el SVG lee las variables al dibujar, hay que rehacerlo
 });
 try {
   const g = localStorage.getItem('tema');
@@ -903,7 +880,7 @@ function arrancarDemo() {
     }
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  pintarCamaras(); pintarMural(); pintarCifras(); pintarGrafico(); cargarClips();
+  pintarCamaras(); pintarMural(); pintarCifras(); cargarClips();
   // En demostración no hay configuración que traer del aparato: las
   // cámaras de esta vista son inventadas. Sin await, que esta función no
   // es async y el navegador se quedaba en la pantalla de acceso.
@@ -938,7 +915,7 @@ async function cargarEventos() {
   eventos = data || [];
  
   pintarCifras();
-  pintarGrafico();
+ 
   cargarClips();
 }
 
@@ -952,7 +929,7 @@ function escuchar() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'eventos' }, ({ new: e }) => {
       eventos.unshift(e);
       if (eventos.length > 500) eventos.pop();
-      pintarCifras(); pintarGrafico();
+      pintarCifras();
       // La imagen tarda un instante en escribirse en disco tras el evento.
       if (e.tipo === 'cruce') setTimeout(() => { cargarClips(); cargarIdentificaciones?.(); }, 1200);
     })
@@ -1652,7 +1629,7 @@ async function cargarIdentificaciones() {
 
   lista.innerHTML = identItems.map(i => {
     const foto = i.captura
-      ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(i.captura)}">`
+      ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(i.captura)}" onerror="this.removeAttribute('src');this.style.visibility='hidden'">`
       : '<div class="foto"></div>';
     const quien = i.asignada?.nombre || i.candidato?.nombre || '—';
     const titulo = i.estado === 'pendiente' ? `¿Es ${esc(i.candidato.nombre)}?` : esc(quien);
@@ -1708,7 +1685,7 @@ async function cargarVisitantes(lista) {
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
         ${v.captura
-          ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}">`
+          ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}" onerror="this.removeAttribute('src');this.style.visibility='hidden'">`
           : '<div class="foto"></div>'}
         <div style="flex:1;min-width:0">
           <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span style="font-weight:400">${esc(v.etiqueta)}</span>` : ''}<span class="etq pendiente">${vecesTxt(v.veces)}</span></div>
@@ -2352,71 +2329,6 @@ async function cargarClips() {
   }
 }
 
-
-/**
- * Barras agrupadas por hora. SVG a mano en vez de una librería: son dos
- * series y doce barras, y así el panel no arrastra 300 KB de dependencia.
- */
-function pintarGrafico() {
-  const cont = $('#contGrafico');
-  if (!cont) return;
-
-  const porHora = new Map();
-  for (const e of eventos) {
-    if (e.tipo !== 'cruce') continue;
-    const h = new Date(e.ts).getHours();
-    if (!porHora.has(h)) porHora.set(h, { ent: 0, sal: 0 });
-    porHora.get(h)[e.sentido === 'entrada' ? 'ent' : 'sal']++;
-  }
-
-  const horaAhora = new Date().getHours();
-  const desde = Math.max(0, Math.min(horaAhora - 11, 12));
-  const horas = Array.from({ length: Math.max(12, horaAhora - desde + 1) }, (_, i) => desde + i)
-                     .filter(h => h <= 23);
-  const datos = horas.map(h => ({ h, ...(porHora.get(h) || { ent: 0, sal: 0 }) }));
-  const tope = Math.max(4, ...datos.map(d => Math.max(d.ent, d.sal)));
-
-  const W = 900, H = 260, M = { t: 14, r: 10, b: 28, l: 34 };
-  const ancho = W - M.l - M.r, alto = H - M.t - M.b;
-  const paso = ancho / datos.length;
-  const bw = Math.max(5, Math.min(16, paso / 2 - 3));   // 2px de hueco entre barras
-  const y = v => M.t + alto - (v / tope) * alto;
-
-  // Escala Y: 4 marcas, siempre enteras (son personas, no decimales)
-  const pasoY = Math.max(1, Math.ceil(tope / 4));
-  const marcas = []; for (let v = 0; v <= tope; v += pasoY) marcas.push(v);
-
-  const barra = (x, v, color) => {
-    if (!v) return '';
-    const h = alto - (y(v) - M.t);
-    const r = Math.min(4, h / 2);   // extremo redondeado, anclado a la base
-    return `<path class="barra" fill="${color}" d="
-      M${x} ${M.t + alto} L${x} ${y(v) + r}
-      Q${x} ${y(v)} ${x + r} ${y(v)} L${x + bw - r} ${y(v)}
-      Q${x + bw} ${y(v)} ${x + bw} ${y(v) + r} L${x + bw} ${M.t + alto} Z"/>`;
-  };
-
-  cont.innerHTML = `
-  <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas y salidas por hora">
-    ${marcas.map(v => `
-      <line class="rejilla-y" x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}"/>
-      <text class="tic" x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
-    <line class="eje" x1="${M.l}" x2="${W - M.r}" y1="${M.t + alto}" y2="${M.t + alto}"/>
-    <g class="cols">
-      ${datos.map((d, i) => {
-        const x0 = M.l + i * paso + (paso - bw * 2 - 2) / 2;
-        return `<g class="col">
-          <rect class="zona" x="${M.l + i * paso}" y="${M.t}" width="${paso}" height="${alto}">
-            <title>${String(d.h).padStart(2, '0')}:00 — ${d.ent} entradas, ${d.sal} salidas</title>
-          </rect>
-          ${barra(x0, d.ent, 'var(--serie-1)')}
-          ${barra(x0 + bw + 2, d.sal, 'var(--serie-2)')}
-          <text class="tic" x="${M.l + i * paso + paso / 2}" y="${H - 8}" text-anchor="middle">${String(d.h).padStart(2, '0')}</text>
-        </g>`;
-      }).join('')}
-    </g>
-  </svg>`;
-}
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 

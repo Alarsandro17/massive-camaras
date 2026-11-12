@@ -151,6 +151,20 @@ console.log('\nVisitantes: personas sin nombre');
   ok(new Visitantes(path.join(dir, 'vis-viejo.json'), { dias: 14 }).tamano === 0, 'se olvida a quien no vuelve en 14 días');
 }
 
+{
+  // Una entrada por visita: 4 reencuentros en 2 minutos y otra visita 20 min después.
+  const hc = new Identificaciones(path.join(dir, "comp.json"));
+  const t0 = Date.now() - 3600000;
+  for (const min of [0, 0.5, 1, 2, 22]) hc.agregar({ ts: new Date(t0 + min * 60000).toISOString(), camara: "x",
+    estado: "visitante", candidato: { id: "v1", nombre: "Visitante 1" }, similitud: 0.5, umbral: 0.363 });
+  hc.agregar({ ts: new Date(t0 + 60000).toISOString(), camara: "x", estado: "reconocida",
+    candidato: { id: "ana", nombre: "Ana" }, similitud: 0.5, umbral: 0.363 });
+  const quitadas = hc.compactar(300);
+  ok(quitadas === 3 && hc.listar({ estado: "visitante" }).length === 2, "compactar deja una entrada por visita", `quitadas=${quitadas}`);
+  ok(hc.listar({ estado: "reconocida" }).length === 1, "compactar no toca lo que no es de visitantes");
+  ok(hc.ultimaDe("v1")?.ts === new Date(t0 + 22 * 60000).toISOString(), "ultimaDe da la más reciente");
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(fallos ? `\n${fallos} comprobación(es) fallaron.\n` : '\nTodo bien.\n');
 process.exit(fallos ? 1 : 0);
