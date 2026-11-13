@@ -228,7 +228,9 @@ export function validar(cuerpo, existentes, editando = null, { rtspBase = 'rtsp:
 
   // rtspCamara = la de verdad, con credenciales. Es la que se le da a
   // MediaMTX y la única que se guarda en disco.
-  return { ok: true, cam: { ...base, rtspCamara: url } };
+  // rtspAnalisis (señal alta, solo para caras) se conserva al editar.
+  const extra = previa?.rtspAnalisis ? { rtspAnalisis: previa.rtspAnalisis, analisis: previa.analisis } : {};
+  return { ok: true, cam: { ...base, rtspCamara: url, ...extra } };
 }
 
 /**

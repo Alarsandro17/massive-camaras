@@ -22,6 +22,7 @@ import { describir } from './apariencia.mjs';
 import { Nube } from './nube/nube.mjs';
 import { Transmision } from './nube/transmision.mjs';
 import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './reconocimiento/rostros.mjs';
+import { Lupa, zonaCabeza, recortar, deLupa } from './reconocimiento/lupa.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
@@ -164,6 +165,7 @@ function pararCamara(id) {
   if (!e) return false;
   e.parando = true;
   try { e.proc?.kill(); } catch {}
+  e.lupa?.detener();
   clips?.cerrarTodoDe?.(id);
   camaras.delete(id);
   log(`cámara ${id} detenida`);
@@ -350,7 +352,7 @@ const saltoCaras = (c) =>
  * Que no haya coincidencia NO es un error: la mayoría de la gente que pasa
  * por un lobby no está dada de alta, y así debe ser.
  */
-async function identificarPista(est, c, pista, cara, frame, pistas) {
+async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb) {
   // UNA vez por persona, en cuanto se le ve bien la cara, y con la huella
   // sacada del MISMO fotograma en que se detectó esa cara.
   //
@@ -364,7 +366,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
   //   3. Si no                          → visitante nuevo
   const ts = new Date().toISOString();
   let h;
-  try { h = await rostros.huella(est.lb, cara); }
+  try { h = await rostros.huella(lb, cara); }
   catch (e) { log('reconocimiento falló:', e.message); return null; }
   const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
 
@@ -381,7 +383,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
     // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
     // espera a la siguiente (la pista se vuelve a mirar en un momento).
     if (!hallado) {
-      const q = calidadCara(est.lb, LADO, cara, cfgRostros.calidad);
+      const q = calidadCara(lb, LADO, cara, cfgRostros.calidad);
       if (!q.ok) {
         if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} sin identificar todavía (${q.motivos.join(', ')}; luz ${q.brillo}, nitidez ${q.nitidez}, frontal ${q.frontal})`);
         return { tipo: 'espera' };
@@ -402,7 +404,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas) {
   }) : null;
 
   // El zoom de la cara: recortada del mismo letterbox en que se detectó.
-  const caraArchivo = caras?.guardar(est.lb, cara.caja, { camara: c.id, pista: pista.id, ts }) ?? null;
+  const caraArchivo = caras?.guardar(lb, cara.caja, { camara: c.id, pista: pista.id, ts }) ?? null;
   const clip = clips?.enCurso?.(c.id) ?? null;
 
   let mismaVisita = false;
@@ -554,7 +556,16 @@ function arrancarCamara(c) {
     ident: new Map(),
     nFrame: 0,
     rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
+    // Señal alta solo para las caras (ver reconocimiento/lupa.mjs).
+    lupa: rostros && c.rtspAnalisis ? new Lupa({
+      ffmpeg: path.join(AQUI, 'ffmpeg.exe'), url: c.rtspAnalisis,
+      ancho: c.analisis?.ancho || 1920,
+      alto: c.analisis?.alto || Math.round((c.analisis?.ancho || 1920) * (c.alto || 360) / (c.ancho || 640) / 2) * 2,
+      fps: c.analisis?.fps || 3, log: (...a) => log(c.id, ...a),
+    }) : null,
+    lbLupa: rostros && c.rtspAnalisis ? new Uint8Array(LADO * LADO * 3) : null,
   };
+  est.lupa?.iniciar();
   camaras.set(c.id, est);
 
   const lanzar = () => {
@@ -674,6 +685,23 @@ function arrancarCamara(c) {
                 if (ya && ya.tipo !== 'nada' && ya.tipo !== 'espera') { await mejorarToma(est, c, p, ya, caras); continue; }
                 if (ya && !(ya.tipo === 'espera' && Date.now() >= ya.hasta)) continue;
                 if (p.objeto || p.score < (c.umbral ?? 0.5)) continue;
+                // Con señal alta: la cabeza recortada de ahí y ampliada.
+                const alta = est.lupa?.fresco();
+                if (alta) {
+                  const anc = c.ancho || 640, alt = c.alto || 360;
+                  const info = recortar(alta.rgb, est.lupa.ancho, est.lupa.alto,
+                                        zonaCabeza(p.caja, anc, alt), anc, alt, est.lbLupa);
+                  const enLupa = await rostros.detectar(est.lbLupa);
+                  const caraL = enLupa.filter(f => f.caja.w >= CARA_MIN && centroDentro(deLupa(f.caja, info), p.caja))
+                                      .sort((a, b) => b.caja.w - a.caja.w)[0];
+                  if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px' : 'sin cara'}`);
+                  if (caraL) {
+                    const r = await identificarPista(est, c, p, caraL, frame, pistas, est.lbLupa);
+                    if (!r) est.ident.set(p.id, { tipo: 'nada' });
+                    else if (r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + MS_REINTENTO });
+                    continue;
+                  }
+                }
                 const cara = caras.find(f => f.caja.w >= CARA_MIN &&
                                              centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
                 if (!cara) continue;
