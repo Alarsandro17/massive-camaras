@@ -112,6 +112,10 @@ export class Visitantes {
     if (meta.captura) v.captura = meta.captura;
     if (meta.clip) v.clip = meta.clip;
     // La cara más grande vista es la que mejor se reconoce a simple vista.
+    // Una coincidencia dudosa cuenta la visita pero NO se aprende: si fuera
+    // otra persona, su cara y su huella contaminarían la ficha y atraerían
+    // más errores.
+    if (meta.aprender === false) { this._guardar(); return publico(v); }
     if (meta.cara && (meta.caraTam ?? 0) >= (v.caraTam ?? 0) * 0.9) { v.cara = meta.cara; v.caraTam = meta.caraTam ?? 0; }
     // Se guarda la huella nueva solo si aporta: si es casi igual a una que ya
     // tiene (otra toma de frente con la misma luz) no ayuda a reconocerlo

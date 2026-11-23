@@ -418,7 +418,10 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
                       id: mejor.id, nombre: mejor.nombre, similitud: mejor.similitud };
   }
   if (!r && visitantes) {
-    hallado = visitantes.buscar(h, cfgRostros.umbralVisitante ?? umbral);
+    // Con solo tomas flojas se pide más parecido: una cara borrosa de un
+    // desconocido llegó a dar 0,43 contra la de otro.
+    const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
+    hallado = visitantes.buscar(h, uVis);
     // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
     // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
     // espera a la siguiente (la pista se vuelve a mirar en un momento).
@@ -447,7 +450,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   let mismaVisita = false;
   if (r.tipo === 'visitante') {
     const vecesAntes = hallado?.visitante.veces ?? 0;
-    const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip };
+    const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip,
+                   aprender: buenas.length > 0 && (hallado?.similitud ?? 1) >= (cfgRostros.umbralAprender ?? 0.55) };
     const v = hallado
       ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, meta)
       : visitantes.nuevo(h, meta);
