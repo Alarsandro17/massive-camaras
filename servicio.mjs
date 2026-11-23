@@ -93,6 +93,19 @@ if (identificaciones && visitantes) {
 const CARA_MIN = cfgRostros.caraMin ?? 40;
 // Cada cuánto se vuelve a mirar a alguien cuya cara aún no sirve.
 const MS_REINTENTO = 1500;
+// Se decide quién es con varias tomas de la misma pista, no con la primera:
+// una sola cara de lado o tapada basta para confundir a dos personas.
+const N_MUESTRAS = cfgRostros.muestras ?? 3;          // tomas que se reúnen
+const MS_MUESTRAS = cfgRostros.msMuestras ?? 3000;     // o lo que haya en este tiempo
+/** Media de huellas normalizadas, vuelta a normalizar. */
+function promedio(hs) {
+  const m = new Float32Array(hs[0].length);
+  for (const v of hs) for (let i = 0; i < m.length; i++) m[i] += v[i];
+  let n = 0; for (let i = 0; i < m.length; i++) n += m[i] * m[i];
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < m.length; i++) m[i] /= n;
+  return m;
+}
 const DEPURAR_CALIDAD = !!cfgRostros.depurarCalidad;
 
 const registro = cfgRostros.activo
@@ -365,10 +378,37 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   //   2. Si no, ¿es un visitante visto?  → el mismo número de antes
   //   3. Si no                          → visitante nuevo
   const ts = new Date().toISOString();
-  let h;
-  try { h = await rostros.huella(lb, cara); }
-  catch (e) { log('reconocimiento falló:', e.message); return null; }
   const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
+
+  // --- 1. Reunir tomas. Cada pasada suma una; se decide al tener
+  // N_MUESTRAS o al pasar MS_MUESTRAS desde la primera (quien cruza rápido
+  // no deja tres). Se guarda aparte la mejor para la foto y el recorte.
+  let h0;
+  try { h0 = await rostros.huella(lb, cara); }
+  catch (e) { log('reconocimiento falló:', e.message); return { tipo: 'espera' }; }
+  const q0 = calidadCara(lb, LADO, cara, cfgRostros.calidad);
+  let m = est.muestras.get(pista.id);
+  if (!m) { m = { lista: [], desde: Date.now(), mejor: null }; est.muestras.set(pista.id, m); }
+  m.lista.push({ h: h0, ok: q0.ok });
+  const punt = cara.caja.w * (q0.frontal || 0.5) * (q0.ok ? 2 : 1);
+  if (!m.mejor || punt > m.mejor.punt)
+    m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame) };
+  if (m.lista.length < N_MUESTRAS && Date.now() - m.desde < MS_MUESTRAS) {
+    if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} toma ${m.lista.length}/${N_MUESTRAS}${q0.ok ? '' : ' (floja: ' + q0.motivos.join(', ') + ')'}`);
+    return { tipo: 'espera', pronto: true };
+  }
+  est.muestras.delete(pista.id);
+
+  // --- 2. Una huella de todas. Las buenas mandan; si ninguna lo es, con lo
+  // que haya se puede reconocer a alguien conocido, pero no dar de alta.
+  const buenas = m.lista.filter(x => x.ok);
+  const usar = buenas.length ? buenas : m.lista;
+  let h = promedio(usar.map(x => x.h));
+  // Fuera las que no se parecen al resto: el rastreador pudo cruzar a dos.
+  const coherentes = usar.filter(x => coseno(x.h, h) >= umbral);
+  if (coherentes.length && coherentes.length < usar.length) h = promedio(coherentes.map(x => x.h));
+  if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} decide con ${coherentes.length || usar.length} de ${m.lista.length} tomas (${buenas.length} buenas)`);
+  lb = m.mejor.lb; cara = m.mejor.cara; frame = m.mejor.frame;
 
   let r = null, hallado = null;
   if (registro?.tamano) {
@@ -382,12 +422,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
     // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
     // espera a la siguiente (la pista se vuelve a mirar en un momento).
-    if (!hallado) {
-      const q = calidadCara(lb, LADO, cara, cfgRostros.calidad);
-      if (!q.ok) {
-        if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} sin identificar todavía (${q.motivos.join(', ')}; luz ${q.brillo}, nitidez ${q.nitidez}, frontal ${q.frontal})`);
-        return { tipo: 'espera' };
-      }
+    if (!hallado && !buenas.length) {
+      if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} sin identificar todavía (ninguna toma buena)`);
+      return { tipo: 'espera' };
     }
     r = { tipo: 'visitante', estado: 'visitante', nuevo: !hallado, similitud: hallado?.similitud ?? null };
   }
@@ -554,6 +591,7 @@ function arrancarCamara(c) {
     identidades: new Map(),
     // Quién es cada pista (persona, duda o visitante). Se decide una vez.
     ident: new Map(),
+    muestras: new Map(),   // tomas reunidas por pista hasta decidir quién es
     nFrame: 0,
     rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
     // Señal alta solo para las caras (ver reconocimiento/lupa.mjs).
@@ -697,8 +735,7 @@ function arrancarCamara(c) {
                   if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px' : 'sin cara'}`);
                   if (caraL) {
                     const r = await identificarPista(est, c, p, caraL, frame, pistas, est.lbLupa);
-                    if (!r) est.ident.set(p.id, { tipo: 'nada' });
-                    else if (r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + MS_REINTENTO });
+                    if (!r || r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + (r?.pronto ? 0 : MS_REINTENTO) });
                     continue;
                   }
                 }
@@ -706,8 +743,7 @@ function arrancarCamara(c) {
                                              centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
                 if (!cara) continue;
                 const r = await identificarPista(est, c, p, cara, frame, pistas);
-                if (!r) est.ident.set(p.id, { tipo: 'nada' });   // no reintentar en cada pasada
-                else if (r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + MS_REINTENTO });
+                if (!r || r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + (r?.pronto ? 0 : MS_REINTENTO) });
               }
             }
           }
@@ -718,6 +754,7 @@ function arrancarCamara(c) {
           if (est.ident.size) {
             const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
             for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
+            for (const k of est.muestras.keys()) if (!vivas.has(k)) est.muestras.delete(k);
           }
 
           for (const cr of cruces) {
