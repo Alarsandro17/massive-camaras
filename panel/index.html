@@ -515,6 +515,9 @@
           <input type="range" id="rngRetardo" min="-1000" max="2000" step="50" style="width:120px">
           <small id="txtRetardo" style="min-width:52px"></small>
         </label>
+        <label style="font-size:13px;color:var(--tinta-2);display:flex;align-items:center;gap:4px;cursor:pointer" title="Lo ajusta solo comparando el movimiento del vídeo con los recuadros">
+          <input type="checkbox" id="chkAuto"> auto
+        </label>
       </div>
       <div class="mural" id="mural"><div class="vacio">—</div></div>
     </div>
@@ -2312,15 +2315,91 @@ function estadoSuperficie(s, txt) {
 
 {
   const r = document.getElementById('rngRetardo'), t = document.getElementById('txtRetardo');
+  const a = document.getElementById('chkAuto');
   const pon = () => { t.textContent = (RETARDO_CAJAS_MS > 0 ? '+' : '') + RETARDO_CAJAS_MS + ' ms'; };
+  let auto = true;
+  try { auto = localStorage.getItem('retardoAuto') !== '0'; } catch {}
+  if (a) { a.checked = auto; a.addEventListener('change', () => { try { localStorage.setItem('retardoAuto', a.checked ? '1' : '0'); } catch {} }); }
   if (r) {
     r.value = RETARDO_CAJAS_MS; pon();
     r.addEventListener('input', () => {
       RETARDO_CAJAS_MS = +r.value; pon();
+      if (a) { a.checked = false; try { localStorage.setItem('retardoAuto', '0'); } catch {} }   // tocarlo a mano manda
       try { localStorage.setItem('retardoCajas', String(RETARDO_CAJAS_MS)); } catch {}
     });
   }
+  window.__ponRetardo = v => {
+    RETARDO_CAJAS_MS = v; if (r) r.value = v; pon();
+    try { localStorage.setItem('retardoCajas', String(v)); } catch {}
+  };
 }
+
+/* -------------------------------------------- sincronía automática
+   El vídeo (WebRTC) y los recuadros (HTTP) llegan con retrasos distintos y
+   que cambian con la red. Para medirlo sin tocar la cámara: se muestrea el
+   vídeo en pequeño (80×45, gris) y se anota DÓNDE hay movimiento; aparte se
+   guardan los recuadros con la hora a la que llegaron. Cada pocos segundos se
+   prueba qué retardo hace que los recuadros caigan sobre el movimiento, y el
+   deslizador se va acercando a ese valor. Solo con gente moviéndose: quieta
+   no hay nada que comparar.                                                */
+const SYNC = { W: 80, H: 45, cv: null, g: null, prev: new Map(), mov: [], cajas: [] };
+function syncMuestrear() {
+  if (!document.getElementById('chkAuto')?.checked || document.hidden) return;
+  const s = superficies.find(x => x.video?.videoWidth && x.ultimo);
+  if (!s) return;
+  if (!SYNC.cv) { SYNC.cv = document.createElement('canvas'); SYNC.cv.width = SYNC.W; SYNC.cv.height = SYNC.H; SYNC.g = SYNC.cv.getContext('2d', { willReadFrequently: true }); }
+  SYNC.g.drawImage(s.video, 0, 0, SYNC.W, SYNC.H);
+  const px = SYNC.g.getImageData(0, 0, SYNC.W, SYNC.H).data;
+  const gris = new Uint8Array(SYNC.W * SYNC.H);
+  for (let i = 0; i < gris.length; i++) gris[i] = (px[i * 4] + 2 * px[i * 4 + 1] + px[i * 4 + 2]) >> 2;
+  const ant = SYNC.prev.get(s.camara);
+  SYNC.prev.set(s.camara, gris);
+  if (!ant) return;
+  const dif = new Uint8Array(gris.length);
+  for (let i = 0; i < gris.length; i++) dif[i] = Math.abs(gris[i] - ant[i]) > 18 ? 1 : 0;
+  const ahora = performance.now();
+  SYNC.mov.push({ t: ahora, cam: s.camara, dif });
+  while (SYNC.mov.length && ahora - SYNC.mov[0].t > 6000) SYNC.mov.shift();
+}
+function syncAnotarCajas(cam, cajas) {
+  const ahora = performance.now();
+  SYNC.cajas.push({ t: ahora, cam, cajas: cajas.filter(c => c.firme) });
+  while (SYNC.cajas.length && ahora - SYNC.cajas[0].t > 9000) SYNC.cajas.shift();
+}
+function syncEvaluar() {
+  if (!document.getElementById('chkAuto')?.checked || SYNC.mov.length < 20) return;
+  const W = SYNC.W, H = SYNC.H;
+  const puntua = d => {
+    let dentro = 0, area = 0, n = 0;
+    for (const m of SYNC.mov) {
+      // Los recuadros que se verían con este retardo en el momento de ese fotograma.
+      let set = null;
+      for (const c of SYNC.cajas) { if (c.cam !== m.cam) continue; if (c.t <= m.t - d) set = c; else break; }
+      if (!set || !set.cajas.length || m.t - d - set.t > 600) continue;
+      for (const b of set.cajas) {
+        const x0 = Math.max(0, Math.floor(b.x * W)), x1 = Math.min(W, Math.ceil((b.x + b.w) * W));
+        const y0 = Math.max(0, Math.floor(b.y * H)), y1 = Math.min(H, Math.ceil((b.y + b.h) * H));
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) dentro += m.dif[y * W + x];
+        area += Math.max(1, (x1 - x0) * (y1 - y0));
+      }
+      n++;
+    }
+    return n >= 10 ? dentro / area : -1;
+  };
+  let mejor = null, peor = Infinity;
+  for (let d = -1000; d <= 2000; d += 50) {
+    const p = puntua(d);
+    if (p < 0) continue;
+    if (!mejor || p > mejor.p) mejor = { d, p };
+    peor = Math.min(peor, p);
+  }
+  // Solo si hay un máximo claro (gente moviéndose de verdad).
+  if (!mejor || mejor.p < 0.05 || mejor.p < peor * 1.3) return;
+  const nuevo = Math.round((RETARDO_CAJAS_MS * 0.6 + mejor.d * 0.4) / 10) * 10;
+  if (nuevo !== RETARDO_CAJAS_MS) window.__ponRetardo?.(nuevo);
+}
+setInterval(syncMuestrear, 100);
+setInterval(syncEvaluar, 3000);
 
 function conectarPistas() {
   if (fuentePistas) return;          // una sola conexión para todo el panel
@@ -2348,6 +2427,7 @@ function conectarPistas() {
       // Se encola con sello de tiempo y se pinta con retardo, para que las
       // cajas no se adelanten a la imagen: llegan por HTTP y el vídeo por
       // WebRTC, dos caminos con latencias distintas.
+      syncAnotarCajas(d.camara, d.cajas);
       const t = performance.now() + RETARDO_CAJAS_MS;
       for (const s of superficies) {
         if (s.camara !== d.camara) continue;
