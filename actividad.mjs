@@ -16,8 +16,14 @@ export class Actividad {
    * @param {number} op.horas      se conservan estas horas (def. 24, como el vídeo)
    * @param {number} op.segHueco   un hueco sin gente más corto que esto no corta el tramo
    */
-  constructor(archivo, { horas = 24, segHueco = 4 } = {}) {
+  constructor(archivo, { horas = 24, segHueco = 4, segUnirVisita = 120, segUnirGente = 20 } = {}) {
     this.archivo = archivo;
+    // Al LEER se juntan tramos separados por huecos cortos: el rastreador
+    // pierde a alguien un instante al moverse y lo reencuentra segundos
+    // después, y eso no es otra visita. Se hace al leer (no al guardar) para
+    // que sirva también con lo ya anotado y se pueda ajustar sin perder nada.
+    this.segUnirVisita = segUnirVisita;
+    this.segUnirGente = segUnirGente;
     this.horas = horas;
     this.segHueco = segHueco;
     this.tramos = [];              // cerrados: {camara, ini, fin, max}
@@ -61,7 +67,8 @@ export class Actividad {
       .map(t => ({ camara: t.camara.slice(0, -suf.length), ini: t.ini, fin: t.fin }));
     for (const [k, a] of this.abiertos)
       if (k.endsWith(suf)) r.push({ camara: k.slice(0, -suf.length), ini: new Date(a.ini).toISOString(), fin: new Date(a.ult).toISOString(), enCurso: true });
-    return r.sort((x, y) => Date.parse(y.ini) - Date.parse(x.ini));
+    return unirHuecos(r, this.segUnirVisita * 1000, x => x.camara)
+      .sort((x, y) => Date.parse(y.ini) - Date.parse(x.ini));
   }
 
   /** Al unir dos visitantes, las apariciones del repetido pasan al otro. */
@@ -101,7 +108,7 @@ export class Actividad {
       .map(({ ini, fin, max }) => ({ ini, fin, max }));
     const a = this.abiertos.get(camara);
     if (a) r.push({ ini: new Date(a.ini).toISOString(), fin: new Date(a.ult).toISOString(), max: a.max, enCurso: true });
-    return r;
+    return unirHuecos(r, this.segUnirGente * 1000, () => '');
   }
 
   cerrarTodo() {
@@ -109,4 +116,21 @@ export class Actividad {
     this._volcar();
     clearInterval(this._t);
   }
+}
+
+/** Junta tramos del mismo grupo cuyo hueco entre uno y el siguiente es <= ms. */
+export function unirHuecos(tramos, ms, grupo) {
+  const s = [...tramos].sort((a, b) => Date.parse(a.ini) - Date.parse(b.ini));
+  const ult = new Map(), out = [];
+  for (const t of s) {
+    const g = grupo(t), p = ult.get(g);
+    if (p && Date.parse(t.ini) - Date.parse(p.fin) <= ms) {
+      if (Date.parse(t.fin) > Date.parse(p.fin)) p.fin = t.fin;
+      if (t.max) p.max = Math.max(p.max || 0, t.max);
+      if (t.enCurso) p.enCurso = true;
+      continue;
+    }
+    const c = { ...t }; ult.set(g, c); out.push(c);
+  }
+  return out;
 }
