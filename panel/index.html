@@ -44,7 +44,10 @@
   // Las cajas llegan por HTTP y el vídeo por WebRTC: dos caminos distintos,
   // así que las cajas van algo por delante de la imagen. Este retardo las
   // frena para que coincidan. Súbelo si ves las cajas adelantarse.
-  const RETARDO_CAJAS_MS = 250;
+  // Valor de partida; cada navegador puede ajustarlo con el deslizador de
+  // «En vivo» (depende de la red y de la cámara) y se recuerda.
+  let RETARDO_CAJAS_MS = 250;
+  try { const g = localStorage.getItem('retardoCajas'); if (g !== null) RETARDO_CAJAS_MS = +g; } catch {}
 </script>
 
 <style>
@@ -506,6 +509,11 @@
         <span class="crece"></span>
         <label style="font-size:13px;color:var(--tinta-2);display:flex;align-items:center;gap:6px;cursor:pointer">
           <input type="checkbox" id="chkCajas" checked> Mostrar detecciones
+        </label>
+        <label style="font-size:13px;color:var(--tinta-2);display:flex;align-items:center;gap:6px" title="Si el recuadro va por detrás de la persona, muévelo a la izquierda; si va por delante, a la derecha.">
+          Sincronizar recuadros
+          <input type="range" id="rngRetardo" min="-1000" max="2000" step="50" style="width:120px">
+          <small id="txtRetardo" style="min-width:52px"></small>
         </label>
       </div>
       <div class="mural" id="mural"><div class="vacio">—</div></div>
@@ -2302,6 +2310,18 @@ function estadoSuperficie(s, txt) {
    cruza es la comprobación visual de que la reidentificación por color de
    ropa funciona; si parpadea cambiando de número, no.                      */
 
+{
+  const r = document.getElementById('rngRetardo'), t = document.getElementById('txtRetardo');
+  const pon = () => { t.textContent = (RETARDO_CAJAS_MS > 0 ? '+' : '') + RETARDO_CAJAS_MS + ' ms'; };
+  if (r) {
+    r.value = RETARDO_CAJAS_MS; pon();
+    r.addEventListener('input', () => {
+      RETARDO_CAJAS_MS = +r.value; pon();
+      try { localStorage.setItem('retardoCajas', String(RETARDO_CAJAS_MS)); } catch {}
+    });
+  }
+}
+
 function conectarPistas() {
   if (fuentePistas) return;          // una sola conexión para todo el panel
 
@@ -2398,7 +2418,9 @@ function pintarUna(s, mostrar) {
   // una suposición, no un dato: si la persona se para o gira, la caja se
   // pasa. Por eso el tope — más allá de medio segundo la suposición ya no
   // vale nada y es mejor una caja quieta que una inventada.
-  const TOPE_MS = 500;
+  // Con retardo negativo (cajas por detrás del vídeo) se adelantan con la
+  // velocidad de cada pista, así que el tope crece con ese adelanto.
+  const TOPE_MS = 500 + Math.max(0, -RETARDO_CAJAS_MS);
   const avance = Math.min(ahora - s.ultimo.t, TOPE_MS) / 1000;
 
   const cajas = s.ultimo.cajas;
