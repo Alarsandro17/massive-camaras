@@ -37,12 +37,16 @@ export function calidadCara(rgb, lado, cara, lim = {}) {
   const x1 = Math.min(lado - 2, Math.round(cara.caja.x + cara.caja.w * 0.8));
   const y0 = Math.max(1, Math.round(cara.caja.y + cara.caja.h * 0.2));
   const y1 = Math.min(lado - 2, Math.round(cara.caja.y + cara.caja.h * 0.8));
+  // Si la imagen viene ampliada (la lupa), un píxel real ocupa `paso`
+  // píxeles: la nitidez se mide a ese paso o toda cara ampliada parecería
+  // movida (medido: 114 de 144 caras de la calle rechazadas por eso).
+  const p = Math.max(1, Math.round(cara.paso || 1));
   const Y = (x, y) => { const o = (y * lado + x) * 3; return 0.299 * rgb[o] + 0.587 * rgb[o + 1] + 0.114 * rgb[o + 2]; };
   let n = 0, suma = 0, sl = 0, sl2 = 0;
-  for (let y = y0; y < y1; y++)
-    for (let x = x0; x < x1; x++) {
+  for (let y = Math.max(y0, p); y < Math.min(y1, lado - 1 - p); y += p)
+    for (let x = Math.max(x0, p); x < Math.min(x1, lado - 1 - p); x += p) {
       const v = Y(x, y);
-      const lap = 4 * v - Y(x - 1, y) - Y(x + 1, y) - Y(x, y - 1) - Y(x, y + 1);
+      const lap = 4 * v - Y(x - p, y) - Y(x + p, y) - Y(x, y - p) - Y(x, y + p);
       suma += v; sl += lap; sl2 += lap * lap; n++;
     }
   const brillo = n ? suma / n : 0;

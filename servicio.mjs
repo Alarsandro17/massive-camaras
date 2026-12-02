@@ -738,6 +738,7 @@ function arrancarCamara(c) {
                                       .sort((a, b) => b.caja.w - a.caja.w)[0];
                   if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px' : 'sin cara'}`);
                   if (caraL) {
+                    caraL.paso = info.escala;   // para medir la nitidez a la resolución real
                     const r = await identificarPista(est, c, p, caraL, frame, pistas, est.lbLupa);
                     if (!r || r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + (r?.pronto ? 0 : MS_REINTENTO) });
                     continue;

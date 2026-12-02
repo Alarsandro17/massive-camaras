@@ -117,7 +117,8 @@ export function recortar(alto, anchoA, altoA, zona, anchoVid, altoVid, destino) 
     }
   }
   // px de destino → px del vídeo bajo
-  return { x: zona.x, y: zona.y, k: 1 / (escala * kx), ky: 1 / (escala * ky), aumento: escala * kx };
+  // escala = px de la lupa por px de la señal alta (lo que de verdad hay de detalle)
+  return { x: zona.x, y: zona.y, k: 1 / (escala * kx), ky: 1 / (escala * ky), aumento: escala * kx, escala };
 }
 
 /** Caja de la lupa → coordenadas del vídeo bajo. */
