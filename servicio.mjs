@@ -510,8 +510,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
 async function mejorarToma(est, c, p, r, carasFrame) {
   if (Date.now() - r.ultMejora < MS_MEJORA) return;
   r.ultMejora = Date.now();
-  const cara = carasFrame.find(f => f.caja.w >= CARA_MIN &&
-                                    centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
+  const cara = carasFrame.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
+                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
   if (!cara || cara.caja.w < r.caraTam * 1.15) return;     // no es mejor que la que hay
 
   let h;
@@ -534,6 +534,31 @@ async function mejorarToma(est, c, p, r, carasFrame) {
 }
 
 /** ¿El centro de la caja `a` cae dentro de la caja `b`? */
+/**
+ * ¿Puede ser de verdad la cara de esta persona? YuNet a veces ve «caras» en
+ * el estampado de un polo o en una nuca (medido: un polo turquesa de espaldas
+ * se dio de alta como visitante y luego «se parecía» a medio mundo). Una cara
+ * real está arriba en la caja de la persona, no ocupa todo su ancho, y tiene
+ * los ojos por encima de la nariz y la nariz por encima de la boca.
+ * `cv` = caja de la cara en coordenadas del vídeo; `pts` = sus 5 puntos en
+ * las coordenadas en que se detectó (solo se usa su orden, no su escala).
+ */
+function caraPlausible(cv, persona, pts, ancho) {
+  const cy = cv.y + cv.h / 2;
+  // Arriba: el centro de la cara en el 40 % superior (la caja se corta a veces por arriba).
+  if (cy > persona.y + persona.h * 0.4) return false;
+  if (cv.w > persona.w * 0.8) return false;
+  if (pts?.length >= 5) {
+    const [od, oi, nariz, bd, bi] = pts;
+    const ojos = (od[1] + oi[1]) / 2, boca = (bd[1] + bi[1]) / 2;
+    if (!(ojos < nariz[1] && nariz[1] < boca)) return false;
+    // Ojos separados lo normal: ni pegados ni en los bordes.
+    const sep = Math.abs(oi[0] - od[0]) / ancho;
+    if (sep < 0.2 || sep > 0.75) return false;
+  }
+  return true;
+}
+
 const centroDentro = (a, b) => {
   const x = a.x + a.w / 2, y = a.y + a.h / 2;
   return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
@@ -736,7 +761,8 @@ function arrancarCamara(c) {
                   const info = recortar(alta.rgb, est.lupa.ancho, est.lupa.alto,
                                         zonaCabeza(p.caja, anc, alt), anc, alt, est.lbLupa);
                   const enLupa = await rostros.detectar(est.lbLupa);
-                  const caraL = enLupa.filter(f => f.caja.w >= CARA_MIN && centroDentro(deLupa(f.caja, info), p.caja))
+                  const caraL = enLupa.filter(f => { const cv = deLupa(f.caja, info);
+                                        return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); })
                                       .sort((a, b) => b.caja.w - a.caja.w)[0];
                   if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px' : 'sin cara'}`);
                   if (caraL) {
@@ -746,8 +772,8 @@ function arrancarCamara(c) {
                     continue;
                   }
                 }
-                const cara = caras.find(f => f.caja.w >= CARA_MIN &&
-                                             centroDentro(deLetterbox(f.caja, est.lbInfo), p.caja));
+                const cara = caras.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
+                                  return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
                 if (!cara) continue;
                 const r = await identificarPista(est, c, p, cara, frame, pistas);
                 if (!r || r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + (r?.pronto ? 0 : MS_REINTENTO) });
