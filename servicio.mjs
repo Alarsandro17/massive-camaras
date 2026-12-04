@@ -975,7 +975,7 @@ http.createServer(async (req, res) => {
   const mact = ruta.match(/^\/api\/v1\/camaras\/([^/]+)\/actividad$/);
   if (mact && req.method === 'GET') {
     const id = decodeURIComponent(mact[1]);
-    const desde = url.searchParams.get('desde') || new Date(Date.now() - 86400000).toISOString();
+    const desde = url.searchParams.get('desde') || new Date(Date.now() - 7 * 86400000).toISOString();
     const d = Date.parse(desde);
     const marcas = (identificaciones?.listar({ n: 300 }) || [])
       .filter(i => i.camara === id && Date.parse(i.ts) >= d)

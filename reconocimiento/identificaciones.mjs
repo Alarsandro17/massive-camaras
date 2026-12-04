@@ -35,7 +35,7 @@ export class Identificaciones {
    * @param {number} op.maximo  entradas que se conservan (def. 300)
    * @param {number} op.dias    antigüedad máxima (def. 7)
    */
-  constructor(archivo, { maximo = 300, dias = 7 } = {}) {
+  constructor(archivo, { maximo = 5000, dias = 7 } = {}) {
     this.archivo = archivo;
     this.maximo = maximo;
     this.dias = dias;

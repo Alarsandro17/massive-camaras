@@ -16,7 +16,7 @@ export class Actividad {
    * @param {number} op.horas      se conservan estas horas (def. 24, como el vídeo)
    * @param {number} op.segHueco   un hueco sin gente más corto que esto no corta el tramo
    */
-  constructor(archivo, { horas = 24, segHueco = 4, segUnirVisita = 120, segUnirGente = 20 } = {}) {
+  constructor(archivo, { horas = 168, segHueco = 4, segUnirVisita = 120, segUnirGente = 20 } = {}) {
     this.archivo = archivo;
     // Al LEER se juntan tramos separados por huecos cortos: el rastreador
     // pierde a alguien un instante al moverse y lo reencuentra segundos

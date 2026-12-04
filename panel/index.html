@@ -555,7 +555,7 @@
 
     <div class="tarjeta" id="tarjetaGrab" style="margin-top:18px">
       <div class="titulo-fila">
-        <h2>Grabación · últimas 24 h</h2>
+        <h2>Grabación · últimos 7 días</h2>
         <span class="crece"></span>
         <select id="grabCam" aria-label="Cámara" class="grab-sel"></select>
       </div>
@@ -563,6 +563,7 @@
       <div id="grabHora" class="grab-hora">Toca la línea de tiempo para ver ese momento.</div>
       <div class="grab-zoom">
         <span>Ver:</span>
+        <button data-span="604800">7 días</button>
         <button data-span="86400">24 h</button>
         <button data-span="21600">6 h</button>
         <button data-span="3600">1 h</button>
@@ -1711,9 +1712,11 @@ async function cargarIdentificaciones() {
  * pasa al registro con un nombre, y desde entonces se la reconoce por él.
  */
 let visitantesLista = [];
+// Se muestran de 10 en 10 para no hacer una lista eterna.
+let visMostrar = 10;
 async function cargarVisitantes(lista) {
   try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes?n=80`, { cache: 'no-store' });
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' });
     const d = await r.json();
     if (!d.activo) { lista.innerHTML = '<div class="vacio">Visitantes desactivados.</div>'; return; }
     visitantesLista = d.visitantes || [];
@@ -1722,7 +1725,7 @@ async function cargarVisitantes(lista) {
       return;
     }
     lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Se guardan una huella numérica y un recorte de la cara, solo en este equipo.</small>` +
-      visitantesLista.map(v => `
+      visitantesLista.slice(0, visMostrar).map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
         ${v.captura
@@ -1738,7 +1741,12 @@ async function cargarVisitantes(lista) {
             <button data-olvidar>Olvidar</button>
           </div>
         </div>
-      </div>`).join('');
+      </div>`).join('') +
+      (visitantesLista.length > visMostrar
+        ? `<div style="text-align:center;padding:12px 0;border-top:1px solid var(--borde)"><button data-mas>Mostrar ${Math.min(10, visitantesLista.length - visMostrar)} más</button> <small style="color:var(--tinta-3);margin-left:8px">${visMostrar} de ${visitantesLista.length}</small></div>`
+        : visMostrar > 10 ? `<div style="text-align:center;padding:12px 0"><button data-menos>Mostrar menos</button></div>` : '');
+    lista.querySelector('[data-mas]')?.addEventListener('click', () => { visMostrar += 10; cargarVisitantes(lista); });
+    lista.querySelector('[data-menos]')?.addEventListener('click', () => { visMostrar = 10; cargarVisitantes(lista); lista.scrollIntoView({ block: 'start' }); });
     lista.querySelectorAll('[data-vis]').forEach(fila => {
       const id = fila.dataset.vis;
       fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
@@ -1879,6 +1887,7 @@ const pctT = t => Math.max(0, Math.min(100, (t - vI()) / (vF() - vI()) * 100));
 function ventana(span, centro) {
   const total = grab.ahora - grab.desde;
   const s = Math.min(total, Math.max(30000, span * 1000));
+  grab.todo = s >= total;
   if (s >= total) { grab.vI = grab.vF = null; }
   else {
     let i = centro - s / 2;
@@ -1902,14 +1911,16 @@ async function cargarGrabacion() {
       sel.innerHTML = cams.map(c => `<option value="${esc(c.id)}">${c.estado === 'caida' ? '○' : '●'} ${esc(c.nombre || c.id)}${c.estado === 'caida' ? ' · sin señal' : ''}</option>`).join('');
       if (antes && cams.some(c => c.id === antes)) sel.value = antes;
       else if (cams.length) sel.value = cams[0].id;
-      sel.onchange = () => { grab.cam = sel.value; grab.t0 = null; grab.vI = grab.vF = null; grab.vis = []; cargarGrabacion(); };
+      sel.onchange = () => { grab.cam = sel.value; grab.t0 = null; grab.vI = grab.vF = null; grab.todo = false; grab.vis = []; cargarGrabacion(); };
     }
     grab.cam = sel.value;
     if (!grab.cam) return;
     const a = await (await fetch(`${APARATO_BASE}/api/v1/camaras/${encodeURIComponent(grab.cam)}/actividad`, { cache: 'no-store' })).json();
     grab.base = a.reproduccion;
     grab.ahora = Date.parse(a.ahora);
-    grab.desde = grab.ahora - 86400000;
+    grab.desde = grab.ahora - 7 * 86400000;
+    // Al abrir se ven las últimas 24 h; «7 días» muestra toda la semana.
+    if (grab.vI == null && !grab.todo) { grab.vI = grab.ahora - 86400000; grab.vF = grab.ahora; }
     grab.tramos = a.tramos.map(t => ({ ini: Date.parse(t.ini), fin: Date.parse(t.fin), max: t.max }));
     try {
       const l = await (await fetch(`${grab.base}/list?path=${encodeURIComponent(grab.cam)}`, { cache: 'no-store' })).json();
@@ -1927,19 +1938,19 @@ function pintarLinea() {
     grab.vis.filter(x => x.camara === grab.cam).map(x => seg('vis', x, horaCorta(new Date(x.ini).toISOString()))).join('');
   // Eje: el paso se elige para que salgan unas 6-10 marcas a cualquier zoom.
   const span = vF() - vI();
-  const pasos = [10e3, 30e3, 60e3, 120e3, 300e3, 600e3, 1800e3, 3600e3, 3 * 3600e3];
+  const pasos = [10e3, 30e3, 60e3, 120e3, 300e3, 600e3, 1800e3, 3600e3, 3 * 3600e3, 6 * 3600e3, 12 * 3600e3, 86400e3];
   const paso = pasos.find(p => span / p <= 10) || pasos[pasos.length - 1];
   const off = new Date().getTimezoneOffset() * 60000;   // marcas en hora local redonda
   const eje = [];
   for (let t = Math.ceil((vI() - off) / paso) * paso + off; t <= vF(); t += paso) {
     const d = new Date(t), hh = String(d.getHours()).padStart(2, '0'), mm = String(d.getMinutes()).padStart(2, '0');
-    eje.push(`<span style="left:${pctT(t)}%">${hh}:${mm}${paso < 60e3 ? ':' + String(d.getSeconds()).padStart(2, '0') : ''}</span>`);
+    eje.push(`<span style="left:${pctT(t)}%">${paso >= 86400e3 ? d.toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' }) : (paso >= 6 * 3600e3 && d.getHours() === 0 ? d.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' }) + ' ' : '') + hh + ':' + mm}${paso < 60e3 ? ':' + String(d.getSeconds()).padStart(2, '0') : ''}</span>`);
   }
   $('#grabEje').innerHTML = eje.join('');
-  const fmt = t => new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: span < 600e3 ? '2-digit' : undefined });
-  $('#grabRango').textContent = grab.vI == null ? 'últimas 24 h' : `${fmt(vI())} – ${fmt(vF())}`;
+  const fmt = t => new Date(t).toLocaleString('es-PE', { day: span > 86400e3 - 1 ? 'numeric' : undefined, month: span > 86400e3 - 1 ? 'short' : undefined, hour: '2-digit', minute: '2-digit', second: span < 600e3 ? '2-digit' : undefined });
+  $('#grabRango').textContent = grab.vI == null ? 'últimos 7 días' : `${fmt(vI())} – ${fmt(vF())}`;
   document.querySelectorAll('.grab-zoom [data-span]').forEach(b =>
-    b.classList.toggle('activo', Math.abs(+b.dataset.span * 1000 - span) < 2000 || (grab.vI == null && b.dataset.span === '86400')));
+    b.classList.toggle('activo', Math.abs(+b.dataset.span * 1000 - span) < 2000 || (grab.vI == null && b.dataset.span === '604800')));
   if (!grab.rec.length) $('#grabHora').textContent = 'Todavía no hay vídeo grabado de esta cámara (empieza a grabar al arrancar el servicio).';
   moverCursor();
 }
@@ -2073,12 +2084,12 @@ async function verApariciones(id, fila) {
       }
       ap.sort((a, b) => Date.parse(b.ini) - Date.parse(a.ini));
     } catch {}
-    // Solo lo que sigue dentro de las 24 h grabadas.
-    for (let k = ap.length - 1; k >= 0; k--) if (Date.parse(ap[k].fin) < Date.now() - 86400000) ap.splice(k, 1);
+    // Solo lo que sigue dentro de los 7 días grabados.
+    for (let k = ap.length - 1; k >= 0; k--) if (Date.parse(ap[k].fin) < Date.now() - 7 * 86400000) ap.splice(k, 1);
     grab.vis = ap.map(x => ({ camara: x.camara, ini: Date.parse(x.ini), fin: Date.parse(x.fin) }));
     grab.visId = id;
     $('#grabVisNombre').textContent = v?.alias || id;
-    if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en las últimas 24 h.</small>'; pintarLinea(); return; }
+    if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en los últimos 7 días.</small>'; pintarLinea(); return; }
     const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
     const durTxt = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
     // ¿Hay vídeo de cada clip? Se pregunta al servidor de reproducción por
