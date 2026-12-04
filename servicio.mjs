@@ -426,7 +426,13 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} decide con ${coherentes.length || usar.length} de ${m.lista.length} tomas (${buenas.length} buenas)`);
   lb = m.mejor.lb; cara = m.mejor.cara; frame = m.mejor.frame;
   // La ropa en el mismo instante que la mejor cara.
-  const ropa = descriptorRopa(frame, c.ancho || 640, c.alto || 360, m.mejor.caja);
+  // De la señal alta si está fresca: de lejos, en la baja una persona mide
+  // menos de 60 px y no da para medir colores.
+  const altaR = est.lupa?.fresco();
+  const ropa = altaR
+    ? (() => { const kx = est.lupa.ancho / (c.ancho || 640), ky = est.lupa.alto / (c.alto || 360), b = pista.caja;
+               return descriptorRopa(altaR.rgb, est.lupa.ancho, est.lupa.alto, { x: b.x * kx, y: b.y * ky, w: b.w * kx, h: b.h * ky }); })()
+    : descriptorRopa(frame, c.ancho || 640, c.alto || 360, m.mejor.caja);
   let porRopa = false;
 
   let r = null, hallado = null;
