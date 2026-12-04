@@ -1,6 +1,10 @@
 ###############################################################################
 # MediaMTX · servidor de transmisión
 #
+# PLANTILLA: copia esto como mediamtx.yml y cambia CLAVE-DEL-BACKEND por la
+# clave de medios.clave en servicio.config.json. mediamtx.yml no va al
+# repositorio.
+#
 # Recibe video de las cámaras y lo republica en formatos que el navegador
 # sí puede reproducir. Una cámara = una "ruta" (path).
 ###############################################################################
@@ -15,7 +19,8 @@ apiAddress: :9997
 
 # --- ENTRADAS (por dónde llega el video) --------------------------------------
 
-# RTMP: lo usa el relevo del aparato (ffmpeg) y las cámaras con "RTMP push".
+# RTMP: lo usan las cámaras con "RTMP push" y las vistas de una cámara 360
+# (que publica el propio servicio desde esta máquina).
 rtmp: yes
 rtmpAddress: :1935
 # En producción añade cifrado y publica también en 443, que ningún firewall
@@ -79,30 +84,23 @@ authInternalUsers:
       - action: publish
         path: "~^live/ent-[0-9a-f]{16}$"
 
-  # Una entrada por cámara. La clave va en la URL de publicación.
-  # Estos usuarios son de la red local (relevo del aparato, pruebas): llevan
-  # contraseñas de demostración que están en el repositorio, así que NO deben
-  # valer desde internet.
-  - user: hotel-plaza-lobby
-    ips: ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
-    pass: CAMBIA-ESTA-CLAVE
+  # Grabación mixta: la copia baja (<id>-baja) la publica un ffmpeg en ESTE
+  # mismo equipo. Solo desde aquí (localhost): nadie de fuera puede publicar.
+  - user: any
+    ips: ['127.0.0.1', '::1']
     permissions:
       - action: publish
-        path: hotel-plaza-lobby
-
-  - user: hotel-plaza-recepcion
-    ips: ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
-    pass: OTRA-CLAVE-DISTINTA
-    permissions:
-      - action: publish
-        path: hotel-plaza-recepcion
+        path: "~-baja$"
 
 # --- RUTAS · una por cámara ---------------------------------------------------
 # --- Grabación continua y reproducción ------------------------------------------
-# Cada cámara se graba entera en ./grabaciones/<camara>/, en trozos de 10 min,
-# y se borra sola lo que pase de 24 h. El servicio activa la grabación al
-# declarar la ruta pública de cada cámara (no la de entrada RTMP, que sería
-# grabar lo mismo dos veces).
+# Grabación mixta, 7 días (recordDeleteAfter). El servicio declara por API,
+# para cada cámara:
+#   <camara>       la alta, en trozos de 1 min; el servicio borra los trozos
+#                  en los que no hubo nadie (podarAlta en servicio.mjs).
+#   <camara>-baja  copia reducida 960x540 continua; la publica un ffmpeg
+#                  lanzado con runOnReady de <camara> (solo con imagen).
+# Nunca la ruta de entrada RTMP: sería grabar lo mismo dos veces.
 #
 # El panel pide los tramos al servidor de reproducción:
 #   GET http://localhost:9996/list?path=<camara>
@@ -113,42 +111,17 @@ pathDefaults:
   recordFormat: fmp4
   recordPartDuration: 1s
   recordSegmentDuration: 10m
-  recordDeleteAfter: 24h
+  recordDeleteAfter: 168h
 
 playback: yes
 playbackAddress: :9996
 playbackAllowOrigins: ['*']
 
 paths:
-
-  # CASO 1 · la cámara (o el aparato) EMPUJA hacia aquí.
-  # source: publisher = el servidor espera a que alguien publique.
-  # MediaMTX jala la cámara DIRECTAMENTE, sin ffmpeg de por medio.
-  # Ventajas sobre el relevo con `ffmpeg -c copy`:
-  #  · una sola conexión a la cámara, y MediaMTX la reparte a todos los lectores
-  #  · una pieza menos que mantener y que se puede caer
-  #  · MediaMTX reordena los timestamps; el relevo con -c copy los arrastraba
-  #    rotos (la Tapo emite DTS no monotónicos) y eso hacía que MediaMTX
-  #    cortara a sus propios lectores RTSP con "End of file"
-  hotel-plaza-lobby:
-    source: rtsp://USUARIO:CLAVE@192.168.18.33:554/stream2
-    sourceProtocol: tcp
-    sourceOnDemand: no
-    # Avisa a tu backend cuando entra y cuando sale de línea.
-    # Así la aplicación "detecta" la cámara sin darla de alta a mano.
-    runOnAvailable: >
-      cmd /c echo [MTX] EN LINEA: %MTX_PATH%
-    runOnUnavailable: >
-      cmd /c echo [MTX] FUERA DE LINEA: %MTX_PATH%
-
-  hotel-plaza-recepcion:
-    source: publisher
-
-  # CASO 2 · el servidor JALA de una cámara por RTSP.
-  # Solo funciona si el servidor puede alcanzar esa IP (misma red o VPN).
-  # Cuando tengas la cámara real, descomenta y pon su URL:
+  # Vacio a proposito. Las rutas las declara el servicio por la API al
+  # arrancar, leyendo servicio.config.json, que es la unica fuente de la
+  # verdad. Declararlas tambien aqui significaria DOS conexiones a la
+  # misma camara, y una Tapo se cae con dos.
   #
-  # hotel-plaza-pasillo:
-  #   source: rtsp://usuario:clave@192.168.18.50:554/Streaming/Channels/102
-  #   sourceOnDemand: yes          # solo conecta cuando alguien mira
-  #   sourceOnDemandCloseAfter: 20s
+  # Si necesitas una ruta fija (una camara que empuja hacia aqui, por
+  # ejemplo), ponla aqui y NO la anadas tambien desde el panel.
