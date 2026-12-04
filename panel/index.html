@@ -143,6 +143,18 @@
   .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
   .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
   .ident .acc select { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); }
+  .coinc { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--borde); }
+  .coinc:first-child { border-top: 0; }
+  .coinc .lado { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 104px; text-align: center; }
+  .coinc .lado .rostro { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid var(--borde); background: color-mix(in srgb, var(--tinta) 8%, transparent); }
+  .coinc .lado b { font-size: 13px; }
+  .coinc .lado small { font-size: 11.5px; color: var(--tinta-3); }
+  .coinc .igual { font-size: 22px; color: var(--tinta-3); }
+  .coinc .decide { flex: 1; min-width: 200px; }
+  .coinc .decide .t { font-weight: 600; }
+  .coinc .decide .p { font-size: 13px; color: var(--tinta-2); margin: 2px 0 10px; }
+  .coinc .decide .acc { display: flex; gap: 6px; flex-wrap: wrap; }
+  .coinc .decide .acc button { font-size: 13px; padding: 6px 12px; }
   /* Visitantes: fila simple y una pregunta clara cuando puede ser repetido. */
   .vis-sub { font-size: 13px; color: var(--tinta-2); margin-top: 3px; }
   .vis-nota { font-weight: 400; color: var(--tinta-2); }
@@ -501,6 +513,7 @@
     <a href="#secResumen">Resumen</a>
     <a href="#tarjetaVivo">En vivo</a>
     <a href="#secCamaras">Cámaras</a>
+    <a href="#tarjetaCoinc">Coincidencias</a>
     <a href="#tarjetaIdent">Identificaciones</a>
     <a href="#tarjetaGrab">Grabación</a>
   </nav>
@@ -552,6 +565,16 @@
         </div>
         <div id="listaCamaras"><div class="vacio">—</div></div>
       </div>
+    </div>
+
+    <div class="tarjeta" id="tarjetaCoinc" style="margin-top:18px">
+      <div class="titulo-fila">
+        <h2>Confirmar coincidencias</h2>
+        <span id="coincCuenta" class="etq pendiente" hidden></span>
+        <span class="crece"></span>
+      </div>
+      <small style="display:block;color:var(--tinta-3);margin:2px 0 8px">El sistema no está seguro de que estas caras sean de la misma persona. Mira las dos y decide: así cuenta mejor a los visitantes.</small>
+      <div id="listaCoinc"><div class="vacio">Cargando…</div></div>
     </div>
 
     <div class="tarjeta" id="tarjetaIdent" style="margin-top:18px">
@@ -1738,7 +1761,7 @@ async function cargarVisitantes(lista) {
       lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
       return;
     }
-    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Si el sistema duda de que sea alguien ya visto, te lo pregunta.</small>` +
+    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Las caras dudosas se confirman en el bloque «Confirmar coincidencias».</small>` +
       visitantesLista.slice(0, visMostrar).map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
@@ -1758,7 +1781,6 @@ async function cargarVisitantes(lista) {
               </div>
             </details>
           </div>
-          ${v.repetido ? preguntaRepetido(v) : ''}
         </div>
       </div>`).join('') +
       (visitantesLista.length > visMostrar
@@ -1773,12 +1795,6 @@ async function cargarVisitantes(lista) {
       fila.querySelector('[data-olvidar]').addEventListener('click', () => { cerrarMenu(); olvidarVisitante(id); });
       fila.querySelector('[data-unir]').addEventListener('click', () => { cerrarMenu(); revisarParecidos(id, fila); });
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
-      const p = fila.querySelector('.pregunta[data-con]');
-      if (p) {
-        p.querySelector('[data-si]').addEventListener('click', () => unirConfirmado(id, p.dataset.con));
-        p.querySelector('[data-no]').addEventListener('click', () => descartarParecido(id, p.dataset.con, p));
-        p.querySelector('[data-otros]').addEventListener('click', () => revisarParecidos(id, fila));
-      }
     });
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
 }
@@ -1800,20 +1816,77 @@ function visitasTxt(v) {
 function parecidoTxt(s) {
   return s >= 0.55 ? 'se parecen mucho' : s >= 0.45 ? 'se parecen bastante' : s >= 0.35 ? 'se parecen algo' : 'se parecen poco';
 }
-function preguntaRepetido(v) {
-  const o = visitantesLista.find(x => x.id === v.repetido.id);
-  return `<div class="pregunta" data-con="${esc(v.repetido.id)}">
-    <div class="t">¿Es la misma persona?</div>
-    <div class="caras">
-      ${imgRostro(v.cara)}<span class="igual">=</span>${imgRostro(o?.cara)}
-      <div class="quien"><b>${esc(v.repetido.alias)}</b>${o?.etiqueta ? ` · ${esc(o.etiqueta)}` : ''}<br>${parecidoTxt(v.repetido.similitud)}${o ? ` · vino ${o.veces} ${o.veces === 1 ? 'vez' : 'veces'}` : ''}</div>
-    </div>
-    <div class="acc">
-      <button data-si class="principal" style="width:auto">Sí, es la misma</button>
-      <button data-no>No, es otra</button>
-      <button data-otros>Comparar con otros</button>
-    </div>
-  </div>`;
+/**
+ * Confirmar coincidencias: las parejas de visitantes que quizá son la misma
+ * persona, en un bloque propio para revisarlas con calma (no mezcladas con la
+ * lista, donde aparecían y desaparecían solas). De 5 en 5, la más parecida primero.
+ */
+let coincLista = [], coincMostrar = 5, coincSaltadas = new Set();
+async function cargarCoincidencias() {
+  if (DEMO) return;
+  const caja = $('#listaCoinc');
+  if (!caja) return;
+  // Si está decidiendo una, no se le cambia la lista bajo el dedo.
+  if (caja.querySelector('[data-ocupado]')) return;
+  try {
+    const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' })).json();
+    if (!d.activo) { $('#tarjetaCoinc').hidden = true; return; }
+    coincLista = d.visitantes || [];
+  } catch { caja.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; return; }
+  const porId = new Map(coincLista.map(v => [v.id, v]));
+  const vistas = new Set(), pares = [];
+  for (const v of coincLista) {
+    const o = v.repetido && porId.get(v.repetido.id);
+    if (!o) continue;
+    const k = [v.id, o.id].sort().join('|');
+    if (vistas.has(k) || coincSaltadas.has(k)) continue;
+    vistas.add(k);
+    // A la izquierda el más antiguo (el que se queda si se unen).
+    const [a, b] = Date.parse(o.primera) < Date.parse(v.primera) ? [o, v] : [v, o];
+    pares.push({ a, b, s: v.repetido.similitud, k });
+  }
+  pares.sort((x, y) => y.s - x.s);
+  const cuenta = $('#coincCuenta');
+  cuenta.hidden = !pares.length;
+  cuenta.textContent = `${pares.length} por revisar`;
+  if (!pares.length) {
+    caja.innerHTML = '<div class="vacio">Nada por confirmar. Cuando el sistema dude de dos caras, aparecerán aquí.</div>';
+    return;
+  }
+  const lado = v => `<div class="lado">${imgRostro(v.cara)}<b>${esc(v.alias)}</b><small>${v.veces > 1 ? `vino ${v.veces} veces` : 'vino 1 vez'} · ${cuando(v.ultima)}</small></div>`;
+  caja.innerHTML = pares.slice(0, coincMostrar).map(p => `
+    <div class="coinc" data-a="${esc(p.a.id)}" data-b="${esc(p.b.id)}" data-k="${esc(p.k)}">
+      ${lado(p.a)}<span class="igual">=</span>${lado(p.b)}
+      <div class="decide">
+        <div class="t">¿Son la misma persona?</div>
+        <div class="p">${parecidoTxt(p.s).replace(/^se/, 'Se')}. Si dices que sí, quedan como ${esc(p.a.alias)}.</div>
+        <div class="acc">
+          <button data-si class="principal" style="width:auto">Sí, es la misma</button>
+          <button data-no>No, son distintas</button>
+          <button data-luego>No sé</button>
+        </div>
+      </div>
+    </div>`).join('') +
+    (pares.length > coincMostrar
+      ? `<div style="text-align:center;padding:12px 0;border-top:1px solid var(--borde)"><button data-mas>Ver ${Math.min(5, pares.length - coincMostrar)} más</button></div>`
+      : '');
+  caja.querySelector('[data-mas]')?.addEventListener('click', () => { coincMostrar += 5; cargarCoincidencias(); });
+  caja.querySelectorAll('.coinc').forEach(el => {
+    const { a, b, k } = el.dataset;
+    const hecho = () => { el.style.opacity = .4; el.setAttribute('data-ocupado', ''); };
+    el.querySelector('[data-si]').addEventListener('click', async () => {
+      hecho();
+      await unirConfirmado(b, a);
+      el.removeAttribute('data-ocupado'); cargarCoincidencias();
+    });
+    el.querySelector('[data-no]').addEventListener('click', async () => {
+      hecho();
+      await descartarParecido(a, b, el);
+      el.removeAttribute('data-ocupado'); cargarCoincidencias();
+    });
+    // «No sé»: se aparta por ahora (vuelve al recargar la página).
+    el.querySelector('[data-luego]').addEventListener('click', () => { coincSaltadas.add(k); cargarCoincidencias(); });
+  });
 }
 
 /**
@@ -1860,14 +1933,15 @@ async function cargarResumenVisitantes() {
  */
 async function unirConfirmado(id, con) {
   // Se queda el número más antiguo; el otro se le suma con todas sus caras.
-  const a = visitantesLista.find(x => x.id === id), b = visitantesLista.find(x => x.id === con);
+  const todos = [...visitantesLista, ...coincLista];
+  const a = todos.find(x => x.id === id), b = todos.find(x => x.id === con);
   const [quita, queda] = a && b && Date.parse(b.primera) < Date.parse(a.primera) ? [id, con] : [con, id];
   try {
     const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(quita)}/unir`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: queda }) });
     if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarIdentificaciones(); cargarResumenVisitantes();
+  cargarIdentificaciones(); cargarResumenVisitantes(); cargarCoincidencias();
 }
 async function descartarParecido(id, con, el) {
   try {
@@ -2254,7 +2328,8 @@ $('#veloTramo')?.addEventListener('click', e => { if (e.target.id === 'veloTramo
 // Las dudas llegan en cualquier momento: se mira cada 15 s, además de tras cada cruce.
 cargarIdentificaciones();
 cargarResumenVisitantes();
-setInterval(() => { if (!document.hidden) { cargarIdentificaciones(); cargarResumenVisitantes(); } }, 15000);
+cargarCoincidencias();
+setInterval(() => { if (!document.hidden) { cargarIdentificaciones(); cargarResumenVisitantes(); cargarCoincidencias(); } }, 15000);
 
 /* Sub-navegación: la altura de la cabecera cambia con el tema y el ancho, así
    que se mide en vez de suponerla; y la sección actual se marca con un
