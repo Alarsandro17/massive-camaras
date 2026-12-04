@@ -32,6 +32,8 @@ export class Visitantes {
    * @param {number} op.maximo    visitantes que se conservan como mucho (def. 500)
    * @param {number} op.tomasMax  huellas por visitante (def. 12: de frente, de lado, con más y menos luz)
    */
+  static REBAJA_MAX = 0.06;
+
   constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300 } = {}) {
     // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
     // Sin esto, cada vez que el rastreador perdía a la persona un instante (al
@@ -73,17 +75,43 @@ export class Visitantes {
     }
   }
 
-  /** El visitante más parecido si supera el umbral, o null. */
+  /**
+   * Umbral para un visitante concreto. Si una persona confirmó en el panel que
+   * dos caras eran suyas, ya se sabe hasta dónde se le parece «él mismo» con
+   * esta cámara: se le reconoce con un poco menos de parecido (nunca más de
+   * REBAJA_MAX por debajo del general, para no confundirlo con otros).
+   */
+  umbralDe(v, umbral) {
+    if (v.minConfirmado == null) return umbral;
+    return Math.max(umbral - Visitantes.REBAJA_MAX, Math.min(umbral, v.minConfirmado - 0.02));
+  }
+
+  /** El visitante más parecido si supera SU umbral, o null. */
   buscar(huella, umbral) {
     let mejor = null;
-    for (const v of this.items.values())
-      for (const h of v.huellas) {
-        const s = coseno(huella, h);
-        if (!mejor || s > mejor.similitud) mejor = { visitante: v, similitud: s };
-      }
-    if (!mejor || mejor.similitud < umbral) return null;
+    for (const v of this.items.values()) {
+      let s = -1;
+      for (const h of v.huellas) s = Math.max(s, coseno(huella, h));
+      if (s < this.umbralDe(v, umbral)) continue;
+      if (!mejor || s > mejor.similitud) mejor = { visitante: v, similitud: s };
+    }
+    if (!mejor) return null;
     mejor.similitud = +mejor.similitud.toFixed(4);
     return mejor;
+  }
+
+  /** Tomas que guarda: más para quien se confirmó (se le conoce de más ángulos). */
+  _tope(v) { return v.minConfirmado != null ? this.tomasMax * 2 : this.tomasMax; }
+
+  /** Si sobran tomas, se quita la más redundante (la que más se parece a otra). */
+  _recortar(v) {
+    while (v.huellas.length > this._tope(v)) {
+      let peor = 0, max = -2;
+      for (let i = 0; i < v.huellas.length; i++)
+        for (let j = 0; j < v.huellas.length; j++)
+          if (i !== j) { const s = coseno(v.huellas[i], v.huellas[j]); if (s > max) { max = s; peor = i; } }
+      v.huellas.splice(peor, 1);
+    }
   }
 
   /** Una cara que no se parece a nadie: visitante nuevo. */
@@ -124,7 +152,7 @@ export class Visitantes {
     // mejor y solo ocupa. Una de otro ángulo o con otra luz, sí.
     if (similitud < 0.8) {
       v.huellas.push(Float32Array.from(huella));
-      if (v.huellas.length > this.tomasMax) v.huellas.shift();
+      this._recortar(v);
     }
     this._guardar();
     return publico(v);
@@ -139,7 +167,7 @@ export class Visitantes {
     if (!v) return null;
     if (similitud < 0.8) {
       v.huellas.push(Float32Array.from(huella));
-      if (v.huellas.length > this.tomasMax) v.huellas.shift();
+      this._recortar(v);
     }
     if (meta.cara && (meta.caraTam ?? 0) > (v.caraTam ?? 0)) { v.cara = meta.cara; v.caraTam = meta.caraTam; }
     if (meta.clip) v.clip = meta.clip;
@@ -189,15 +217,16 @@ export class Visitantes {
   unir(origenId, destinoId) {
     const o = this.items.get(origenId), d = this.items.get(destinoId);
     if (!o || !d || o === d) return null;
+    // Lo que una persona acaba de confirmar: estas caras, aunque se parecían
+    // solo «tanto», son la misma. Se guarda el parecido más bajo confirmado
+    // para reconocerla a ese nivel la próxima vez (ver umbralDe).
+    let m = -1;
+    for (const a of o.huellas) for (const b of d.huellas) m = Math.max(m, coseno(a, b));
+    const prev = [d.minConfirmado, o.minConfirmado, m].filter(x => x != null && x > -1);
+    d.minConfirmado = +Math.min(...prev).toFixed(4);
+    d.confirmaciones = (d.confirmaciones || 0) + (o.confirmaciones || 0) + 1;
     d.huellas.push(...o.huellas);
-    // Si sobran, se quitan las más redundantes (las que más se parecen a otra).
-    while (d.huellas.length > this.tomasMax) {
-      let peor = 0, max = -2;
-      for (let i = 0; i < d.huellas.length; i++)
-        for (let j = 0; j < d.huellas.length; j++)
-          if (i !== j) { const s = coseno(d.huellas[i], d.huellas[j]); if (s > max) { max = s; peor = i; } }
-      d.huellas.splice(peor, 1);
-    }
+    this._recortar(d);
     if (Date.parse(o.primera) < Date.parse(d.primera)) d.primera = o.primera;
     if (Date.parse(o.ultima) > Date.parse(d.ultima)) {
       d.ultima = o.ultima; d.captura = o.captura ?? d.captura; d.clip = o.clip ?? d.clip; d.camara = o.camara ?? d.camara;

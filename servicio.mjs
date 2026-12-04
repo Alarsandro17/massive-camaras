@@ -451,7 +451,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   if (r.tipo === 'visitante') {
     const vecesAntes = hallado?.visitante.veces ?? 0;
     const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip,
-                   aprender: buenas.length > 0 && (hallado?.similitud ?? 1) >= (cfgRostros.umbralAprender ?? 0.55) };
+                   aprender: buenas.length > 0 && (hallado?.similitud ?? 1) >= Math.min(cfgRostros.umbralAprender ?? 0.55,
+                     // A quien ya se confirmó a mano se le aprende también al nivel confirmado.
+                     hallado?.visitante.minConfirmado != null ? hallado.visitante.minConfirmado + 0.02 : 1) };
     const v = hallado
       ? visitantes.visto(hallado.visitante.id, h, hallado.similitud, meta)
       : visitantes.nuevo(h, meta);
