@@ -259,6 +259,7 @@
   .grab-hora { font-size: 13px; color: var(--tinta-2); margin: 8px 0 6px; font-variant-numeric: tabular-nums; }
   .grab-linea { position: relative; height: 44px; background: var(--fondo-2, #eef0f3); border-radius: 8px; cursor: pointer; overflow: hidden; touch-action: none; }
   .grab-linea .seg { position: absolute; top: 0; bottom: 0; }
+  .grab-linea .seg.alta { top: auto; height: 3px; bottom: 0; background: var(--serie-1); opacity: .8; }
   .grab-linea .rec { background: var(--grab-rec); top: 16px; bottom: 16px; }
   .grab-linea .gente { background: var(--grab-gente); top: 8px; bottom: 8px; min-width: 2px; border-radius: 2px; }
   .grab-linea .vis { background: var(--grab-vis); top: 2px; height: 6px; min-width: 3px; border-radius: 3px; }
@@ -1888,22 +1889,24 @@ async function aparicionesDe(id) {
   } catch {}
   // Solo los que tienen vídeo grabado.
   const rec = {};
-  for (const cam of new Set(ap.map(x => x.camara))) {
+  const lista = async ruta => {
     try {
-      const l = await (await fetch(`${base}/list?path=${encodeURIComponent(cam)}`, { cache: 'no-store' })).json();
-      rec[cam] = (Array.isArray(l) ? l : []).map(r => ({ ini: Date.parse(r.start), fin: Date.parse(r.start) + r.duration * 1000 }));
-    } catch { rec[cam] = []; }
-  }
-  return ap.filter(x => (rec[x.camara] || []).some(r => Date.parse(x.fin) >= r.ini && Date.parse(x.ini) <= r.fin))
+      const l = await (await fetch(`${base}/list?path=${encodeURIComponent(ruta)}`, { cache: 'no-store' })).json();
+      return (Array.isArray(l) ? l : []).map(r => ({ ini: Date.parse(r.start), fin: Date.parse(r.start) + r.duration * 1000 }));
+    } catch { return []; }
+  };
+  for (const cam of new Set(ap.map(x => x.camara))) rec[cam] = { alta: await lista(cam), baja: await lista(cam + '-baja') };
+  const cubre = (l, x) => (l || []).some(r => Date.parse(x.fin) >= r.ini && Date.parse(x.ini) <= r.fin);
+  return ap.filter(x => cubre(rec[x.camara]?.alta, x) || cubre(rec[x.camara]?.baja, x))
            .sort((x, y) => Date.parse(y.ini) - Date.parse(x.ini))
-           .map(x => ({ ...x, base }));
+           .map(x => ({ ...x, base, baja: !cubre(rec[x.camara]?.alta, x) }));
 }
 
 /** URL de un clip corto (como mucho 20 s) alrededor de una aparición. */
 function urlClip(x) {
   const ini = Date.parse(x.ini) - 2000;
   const dur = Math.min(20, Math.max(6, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000) + 4));
-  return `${x.base}/get?path=${encodeURIComponent(x.camara)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=${dur}&format=mp4`;
+  return `${x.base}/get?path=${encodeURIComponent(x.camara + (x.baja ? '-baja' : ''))}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=${dur}&format=mp4`;
 }
 
 /**
@@ -2275,10 +2278,16 @@ async function cargarGrabacion() {
     // Al abrir se ven las últimas 24 h; «7 días» muestra toda la semana.
     if (grab.vI == null && !grab.todo) { grab.vI = grab.ahora - 86400000; grab.vF = grab.ahora; }
     grab.tramos = a.tramos.map(t => ({ ini: Date.parse(t.ini), fin: Date.parse(t.fin), max: t.max }));
-    try {
-      const l = await (await fetch(`${grab.base}/list?path=${encodeURIComponent(grab.cam)}`, { cache: 'no-store' })).json();
-      grab.rec = (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
-    } catch { grab.rec = []; }
+    // Grabación mixta: la baja es continua; la alta, solo donde hubo gente.
+    const lista = async ruta => {
+      try {
+        const l = await (await fetch(`${grab.base}/list?path=${encodeURIComponent(ruta)}`, { cache: 'no-store' })).json();
+        return (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
+      } catch { return []; }
+    };
+    const [alta, baja] = await Promise.all([lista(grab.cam), lista(grab.cam + '-baja')]);
+    grab.alta = alta; grab.baja = baja;
+    grab.rec = [...alta, ...baja].sort((a, b) => a.ini - b.ini);
     pintarLinea();
   } catch { $('#grabHora').textContent = 'Sin conexión con el aparato.'; }
 }
@@ -2287,6 +2296,7 @@ function pintarLinea() {
   const seg = (c, x, t) => `<div class="seg ${c}" style="left:${pctT(x.ini)}%;width:${Math.max(0.05, pctT(x.fin) - pctT(x.ini))}%" title="${t}"></div>`;
   $('#grabCapas').innerHTML =
     grab.rec.map(x => seg('rec', x, 'grabado')).join('') +
+    (grab.alta || []).map(x => seg('alta', x, 'grabado en alta calidad')).join('') +
     grab.tramos.map(x => seg('gente', x, `${horaCorta(new Date(x.ini).toISOString())} · ${x.max} persona${x.max === 1 ? '' : 's'}`)).join('') +
     grab.vis.filter(x => x.camara === grab.cam).map(x => seg('vis', x, horaCorta(new Date(x.ini).toISOString()))).join('');
   // Eje: el paso se elige para que salgan unas 6-10 marcas a cualquier zoom.
@@ -2315,7 +2325,8 @@ function moverCursor() {
   const t = grab.t0 + (v.currentTime || 0) * 1000;
   c.style.left = pctT(t) + '%';
   c.classList.remove('oculto');
-  $('#grabHora').textContent = new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  $('#grabHora').textContent = new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    + (grab.calidad ? (grab.calidad === 'alta' ? ' · alta calidad' : ' · calidad reducida (sin personas)') : '');
 }
 
 /** Reproduce desde el instante t (ms). Si cae en un hueco sin grabación, va al siguiente trozo grabado. */
@@ -2336,7 +2347,15 @@ function reproducirEn(t) {
   }
   grab.t0 = ini;
   const v = $('#grabVideo');
-  v.src = `${grab.base}/get?path=${encodeURIComponent(grab.cam)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=900&format=mp4`;
+  const enAlta = (grab.alta || []).some(r => ini >= r.ini && ini < r.fin - 2000);
+  const ruta = enAlta ? grab.cam : grab.cam + '-baja';
+  // Hasta donde llega ese trozo (como mucho 5 min): así carga rápido.
+  const tr = (enAlta ? grab.alta : grab.baja || []).find(r => ini >= r.ini && ini < r.fin);
+  const dur = Math.max(5, Math.min(300, Math.round(((tr ? tr.fin : ini + 300000) - ini) / 1000)));
+  grab.calidad = enAlta ? 'alta' : 'baja';
+  v.src = `${grab.base}/get?path=${encodeURIComponent(ruta)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=${dur}&format=mp4`;
+  // Al acabar el trozo, sigue con lo que venga (otra calidad u otro trozo).
+  v.onended = () => { if (grab.t0 != null) reproducirEn(grab.t0 + dur * 1000 + 50); };
   v.onerror = () => { $('#grabHora').textContent = 'Ese tramo aún se está escribiendo o ya se borró. Prueba unos segundos antes.'; };
   v.play().catch(() => {});
   moverCursor();

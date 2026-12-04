@@ -285,6 +285,24 @@ export class Medios {
       await this._peticion('PATCH', `/v3/config/paths/patch/${enc(nombre)}`, conf);
   }
 
+  /**
+   * Grabación mixta: la ruta `<id>-baja` es una copia reducida (960×540,
+   * 10 fps, ~400 kb/s) que se graba SIEMPRE, para no perder nada. La ruta
+   * normal, en alta, se graba en trozos de 1 min y el servicio borra los
+   * trozos sin gente (ver podarAlta en servicio.mjs).
+   */
+  async declararBaja(cam) {
+    const ff = [
+      './ffmpeg.exe', '-hide_banner', '-loglevel', 'error',
+      '-rtsp_transport', 'tcp', '-i', `${this.rtsp}/${cam.id}`,
+      '-an', '-vf', 'scale=960:540,fps=10',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+      '-b:v', '400k', '-maxrate', '600k', '-bufsize', '800k', '-g', '20',
+      '-f', 'rtsp', '-rtsp_transport', 'tcp', `${this.rtsp}/${cam.id}-baja`,
+    ].join(' ');
+    await this._ruta(`${cam.id}-baja`, { source: 'publisher', record: true, runOnInit: ff, runOnInitRestart: true });
+  }
+
   async declarar(cam) {
     const lectura = {
       rtspTransport: 'tcp',       // UDP se pierde en wifi y la imagen se rompe
@@ -296,19 +314,22 @@ export class Medios {
       // ella. `publisher` = no tiene fuente propia, espera a que alguien
       // publique.
       await this._ruta(rutaEntrada(cam), { source: 'publisher' });
-      await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, source: `${this.rtsp}/${rutaEntrada(cam)}` });
+      await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, recordSegmentDuration: '1m', source: `${this.rtsp}/${rutaEntrada(cam)}` });
+      if (cam.grabar !== false) await this.declararBaja(cam);
       return;
     }
 
     // Grabación continua de 24 h (ver pathDefaults en mediamtx.yml). Se puede
     // apagar por cámara con "grabar": false.
-    await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, source: cam.rtspCamara });
+    await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, recordSegmentDuration: '1m', source: cam.rtspCamara });
+    if (cam.grabar !== false) await this.declararBaja(cam);
   }
 
   /** @param {string|object} cam  el id, o la cámara entera (una RTMP lleva dos rutas) */
   async quitar(cam) {
     const c = typeof cam === 'string' ? { id: cam } : cam;
     await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(c.id)}`);
+    await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(c.id + '-baja')}`).catch(() => {});
     if (c.origen === 'rtmp' && c.claveEntrada) await this.quitarRuta(rutaEntrada(c));
   }
 

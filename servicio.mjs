@@ -621,6 +621,50 @@ function recorteCuerpo(est, c, cajaBaja, frame) {
   return { rgb, ancho: w, alto: h, caja: { x: b.x - x0, y: b.y - y0, w: b.w, h: b.h } };
 }
 
+/**
+ * Grabación mixta. La baja (`<id>-baja`) se graba siempre; la alta, en trozos
+ * de 1 min, y aquí se borran los trozos en los que no hubo nadie. Se deja un
+ * margen alrededor de cada tramo con gente (antes y después), así el vídeo en
+ * alta empieza un poco antes de que aparezca la persona.
+ * Solo se tocan trozos ya cerrados (más de 3 min) y de cámaras que graban.
+ */
+const MARGEN_ALTA_MS = (cfg.grabacion?.margenAltaSeg ?? 30) * 1000;
+function podarAlta() {
+  const base = path.join(AQUI, 'grabaciones');
+  for (const c of cfg.camaras) {
+    if (c.grabar === false) continue;
+    const dir = path.join(base, c.id);
+    let archivos;
+    try { archivos = fs.readdirSync(dir).filter(n => n.endsWith('.mp4')); } catch { continue; }
+    // Solo desde que existe la copia baja: lo grabado antes no tiene otra copia.
+    let desdeBaja = Infinity;
+    try {
+      for (const n of fs.readdirSync(path.join(base, c.id + '-baja'))) {
+        const mb = n.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+        if (mb) desdeBaja = Math.min(desdeBaja, new Date(+mb[1], +mb[2] - 1, +mb[3], +mb[4], +mb[5], +mb[6]).getTime());
+      }
+    } catch { continue; }
+    const ahora = Date.now();
+    const tramos = actividad.listar(c.id, new Date(ahora - 8 * 86400000).toISOString())
+      .map(t => ({ ini: Date.parse(t.ini) - MARGEN_ALTA_MS, fin: Date.parse(t.fin) + MARGEN_ALTA_MS }));
+    let borrados = 0, libres = 0;
+    for (const n of archivos) {
+      const p = path.join(dir, n);
+      let st; try { st = fs.statSync(p); } catch { continue; }
+      if (ahora - st.mtimeMs < 3 * 60000) continue;               // aún se escribe
+      // Inicio desde el nombre (2026-12-04_10-27-51-979238), en hora local.
+      const m = n.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+      if (!m) continue;
+      const ini = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+      const fin = st.mtimeMs;
+      if (ini < desdeBaja + 60000) continue;                      // sin copia baja
+      if (tramos.some(t => t.fin >= ini && t.ini <= fin)) continue;  // hubo gente
+      try { fs.unlinkSync(p); borrados++; libres += st.size; } catch {}
+    }
+    if (borrados) log(`grabación ${c.id}: ${borrados} trozo(s) en alta sin gente borrados (${(libres / 1e6).toFixed(0)} MB); la baja sigue completa`);
+  }
+}
+
 /** La cara de la pista `p` en este momento: { cara, lb } o null. */
 async function caraDePista(est, c, p, carasFrame) {
   const alta = est.lupa?.fresco();
@@ -1784,6 +1828,10 @@ http.createServer(async (req, res) => {
     try { await medios.declarar(c); log(`ruta de medios declarada: ${c.id}`); }
     catch (e) { log(`no se pudo declarar ${c.id} en MediaMTX: ${e.message}`); }
   }
+
+  // Grabación mixta: la alta solo se queda donde hubo gente.
+  setInterval(podarAlta, 60000);
+  setTimeout(podarAlta, 20000);
 
   // La madre de una 360 solo recibe: se analizan y se ven sus cuatro vistas.
   for (const c of cfg.camaras.filter(x => !x.vista360)) arrancarCamara(c);
