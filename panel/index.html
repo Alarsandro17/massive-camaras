@@ -143,13 +143,27 @@
   .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
   .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
   .ident .acc select { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); }
-  .etq.repetido { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; cursor: pointer; }
-  .parec { margin-top: 10px; padding: 10px; border: 1px solid var(--borde); border-radius: 10px; background: var(--fondo); }
-  .parec .cand { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--borde); }
-  .parec .cand:first-of-type { border-top: 0; }
-  .parec .par { display: flex; gap: 4px; }
-  .parec .barra { height: 6px; border-radius: 3px; background: var(--borde); width: 90px; overflow: hidden; display: inline-block; vertical-align: middle; }
-  .parec .barra i { display: block; height: 100%; }
+  /* Visitantes: fila simple y una pregunta clara cuando puede ser repetido. */
+  .vis-sub { font-size: 13px; color: var(--tinta-2); margin-top: 3px; }
+  .vis-nota { font-weight: 400; color: var(--tinta-2); }
+  .mas-menu { position: relative; display: inline-block; }
+  .mas-menu > summary { list-style: none; cursor: pointer; font-size: 12.5px; padding: 4px 10px; border: 1px solid var(--borde); border-radius: 8px; }
+  .mas-menu > summary::-webkit-details-marker { display: none; }
+  .mas-menu .menu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 210px; background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .12); padding: 4px; }
+  .mas-menu .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; font-size: 13px; }
+  .mas-menu .menu button:hover { background: color-mix(in srgb, var(--tinta) 7%, transparent); }
+  .mas-menu .menu .peligro { color: var(--mal, #c0392b); }
+  .pregunta { margin-top: 10px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, #d97706 9%, transparent); border: 1px solid color-mix(in srgb, #d97706 30%, transparent); }
+  .pregunta .t { font-weight: 600; margin-bottom: 8px; }
+  .pregunta .caras { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ident .pregunta .rostro { width: 64px; height: 64px; }
+  .pregunta .igual { font-size: 20px; color: var(--tinta-3); }
+  .pregunta .quien { font-size: 13px; color: var(--tinta-2); }
+  .pregunta .quien b { color: var(--tinta); }
+  .pregunta .acc { margin-top: 10px; }
+  .pregunta .cand { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid color-mix(in srgb, #d97706 20%, transparent); }
+  .ident .pregunta .cand .rostro { width: 56px; height: 56px; }
+  .pregunta .cand .acc { margin: 0 0 0 auto; }
   .etq { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-left: 6px; font-weight: 600; }
   .etq.reconocida, .etq.confirmada { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
   .etq.pendiente { background: color-mix(in srgb, #e0a000 18%, transparent); color: #a06d00; }
@@ -1724,22 +1738,27 @@ async function cargarVisitantes(lista) {
       lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
       return;
     }
-    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Se olvida a quien no vuelve en ${d.dias} días. Se guardan una huella numérica y un recorte de la cara, solo en este equipo.</small>` +
+    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Si el sistema duda de que sea alguien ya visto, te lo pregunta.</small>` +
       visitantesLista.slice(0, visMostrar).map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
         ${v.captura
           ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}" onerror="this.removeAttribute('src');this.style.visibility='hidden'">`
           : '<div class="foto"></div>'}
-        <div style="flex:1;min-width:0">
-          <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span style="font-weight:400">${esc(v.etiqueta)}</span>` : ''}<span class="etq pendiente">${vecesTxt(v.veces)}</span>${v.repetido ? `<span class="etq repetido" data-repe title="Pulsa para revisar">¿repetido de ${esc(v.repetido.alias)}? ${Math.round(v.repetido.similitud*100)} %</span>` : ''}</div>
-          <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
+        <div class="vis-cuerpo" style="flex:1;min-width:0">
+          <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span class="vis-nota">${esc(v.etiqueta)}</span>` : ''}</div>
+          <div class="vis-sub">${visitasTxt(v)}</div>
           <div class="acc">
-            <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
-            <button data-apar>▶ Clips</button>
-            <button data-unir>Es el mismo que…</button>
-            <button data-olvidar>Olvidar</button>
+            <button data-apar>▶ Ver clips</button>
+            <button data-etiquetar>${v.etiqueta ? 'Cambiar nota' : 'Añadir nota'}</button>
+            <details class="mas-menu"><summary aria-label="Más opciones">Más ▾</summary>
+              <div class="menu">
+                <button data-unir>Es la misma persona que…</button>
+                <button data-olvidar class="peligro">Olvidar a este visitante</button>
+              </div>
+            </details>
           </div>
+          ${v.repetido ? preguntaRepetido(v) : ''}
         </div>
       </div>`).join('') +
       (visitantesLista.length > visMostrar
@@ -1749,13 +1768,52 @@ async function cargarVisitantes(lista) {
     lista.querySelector('[data-menos]')?.addEventListener('click', () => { visMostrar = 10; cargarVisitantes(lista); lista.scrollIntoView({ block: 'start' }); });
     lista.querySelectorAll('[data-vis]').forEach(fila => {
       const id = fila.dataset.vis;
+      const cerrarMenu = () => fila.querySelector('.mas-menu')?.removeAttribute('open');
       fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
-      fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
-      fila.querySelector('[data-unir]').addEventListener('click', () => revisarParecidos(id, fila));
-      fila.querySelector('[data-repe]')?.addEventListener('click', () => revisarParecidos(id, fila));
+      fila.querySelector('[data-olvidar]').addEventListener('click', () => { cerrarMenu(); olvidarVisitante(id); });
+      fila.querySelector('[data-unir]').addEventListener('click', () => { cerrarMenu(); revisarParecidos(id, fila); });
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
+      const p = fila.querySelector('.pregunta[data-con]');
+      if (p) {
+        p.querySelector('[data-si]').addEventListener('click', () => unirConfirmado(id, p.dataset.con));
+        p.querySelector('[data-no]').addEventListener('click', () => descartarParecido(id, p.dataset.con, p));
+        p.querySelector('[data-otros]').addEventListener('click', () => revisarParecidos(id, fila));
+      }
     });
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
+}
+
+/** «hoy 11:51», «ayer 18:02», «2 dic 13:44». */
+function cuando(ts) {
+  const d = new Date(ts), h = d.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
+  const dia = new Date(d); dia.setHours(0, 0, 0, 0);
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const dif = Math.round((hoy - dia) / 86400000);
+  return dif === 0 ? `hoy ${h}` : dif === 1 ? `ayer ${h}` : `${d.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' })} ${h}`;
+}
+function visitasTxt(v) {
+  return v.veces > 1
+    ? `Vino ${v.veces} veces · la última ${cuando(v.ultima)} · la primera ${cuando(v.primera)}`
+    : `Vino 1 vez · ${cuando(v.primera)}`;
+}
+/** El número de parecido, en palabras: nadie necesita leer un coseno. */
+function parecidoTxt(s) {
+  return s >= 0.55 ? 'se parecen mucho' : s >= 0.45 ? 'se parecen bastante' : s >= 0.35 ? 'se parecen algo' : 'se parecen poco';
+}
+function preguntaRepetido(v) {
+  const o = visitantesLista.find(x => x.id === v.repetido.id);
+  return `<div class="pregunta" data-con="${esc(v.repetido.id)}">
+    <div class="t">¿Es la misma persona?</div>
+    <div class="caras">
+      ${imgRostro(v.cara)}<span class="igual">=</span>${imgRostro(o?.cara)}
+      <div class="quien"><b>${esc(v.repetido.alias)}</b>${o?.etiqueta ? ` · ${esc(o.etiqueta)}` : ''}<br>${parecidoTxt(v.repetido.similitud)}${o ? ` · vino ${o.veces} ${o.veces === 1 ? 'vez' : 'veces'}` : ''}</div>
+    </div>
+    <div class="acc">
+      <button data-si class="principal" style="width:auto">Sí, es la misma</button>
+      <button data-no>No, es otra</button>
+      <button data-otros>Comparar con otros</button>
+    </div>
+  </div>`;
 }
 
 /**
@@ -1800,52 +1858,50 @@ async function cargarResumenVisitantes() {
  * parecido) y la persona decide: «Sí, es el mismo» los une; «No» lo recuerda
  * para no volver a sugerirlo.
  */
-function nivelParecido(s) {
-  return s >= 0.5 ? ['muy parecido', 'var(--ok)'] : s >= 0.38 ? ['parecido', '#d97706'] : ['poco parecido', 'var(--tinta-3)'];
+async function unirConfirmado(id, con) {
+  // Se queda el número más antiguo; el otro se le suma con todas sus caras.
+  const a = visitantesLista.find(x => x.id === id), b = visitantesLista.find(x => x.id === con);
+  const [quita, queda] = a && b && Date.parse(b.primera) < Date.parse(a.primera) ? [id, con] : [con, id];
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(quita)}/unir`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: queda }) });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  cargarIdentificaciones(); cargarResumenVisitantes();
 }
+async function descartarParecido(id, con, el) {
+  try {
+    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/distinto`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con }) });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+  } catch { return alert('No se pudo conectar con el aparato.'); }
+  el.remove();
+}
+/** Los más parecidos, cara a cara, para elegir cuál es (o ninguno). */
 async function revisarParecidos(id, fila) {
-  const viejo = fila.querySelector('.parec');
-  if (viejo) { viejo.remove(); return; }
+  const cuerpo = fila.querySelector('.vis-cuerpo');
+  cuerpo.querySelector('.pregunta')?.remove();
   const caja = document.createElement('div');
-  caja.className = 'parec'; caja.innerHTML = '<small>Buscando parecidos…</small>';
-  fila.querySelector('div[style*="flex:1"]').appendChild(caja);
+  caja.className = 'pregunta'; caja.innerHTML = '<div class="t">Buscando caras parecidas…</div>';
+  cuerpo.appendChild(caja);
   let d;
   try { d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/parecidos`, { cache: 'no-store' })).json(); }
-  catch { caja.innerHTML = '<small>No se pudo conectar con el aparato.</small>'; return; }
+  catch { caja.innerHTML = '<div class="t">No se pudo conectar con el aparato.</div>'; return; }
   const v = visitantesLista.find(x => x.id === id);
-  const p = d.parecidos || [];
-  caja.innerHTML = `<small style="color:var(--tinta-3)">¿${esc(v?.alias || id)} es alguno de estos? Ordenados por parecido; compara las caras y decide tú.</small>` +
-    (p.length ? p.map(c => { const [t, col] = nivelParecido(c.similitud); return `
+  const p = (d.parecidos || []).slice(0, 4);
+  caja.innerHTML = `<div class="t">¿${esc(v?.alias || id)} es alguna de estas personas?</div>
+    <div class="caras" style="margin-bottom:6px">${imgRostro(v?.cara)}<span class="quien">Compara su cara con las de abajo, de más a menos parecida.</span></div>` +
+    (p.length ? p.map(c => `
       <div class="cand" data-c="${esc(c.id)}">
-        <div class="par">${imgRostro(v?.cara)}${imgRostro(c.cara)}</div>
-        <div style="flex:1;min-width:0">
-          <div class="q">${esc(c.alias)}${c.etiqueta ? ` · <span style="font-weight:400">${esc(c.etiqueta)}</span>` : ''}</div>
-          <div class="h"><span class="barra"><i style="width:${Math.max(4, Math.round(c.similitud * 100))}%;background:${col}"></i></span> ${Math.round(c.similitud * 100)} % · ${t} · visto ${c.veces} ${c.veces === 1 ? 'vez' : 'veces'}, última ${horaCorta(c.ultima)}</div>
-          <div class="acc"><button data-si class="principal" style="width:auto">Sí, es el mismo</button><button data-no>No es</button></div>
-        </div>
-      </div>`; }).join('') : '<div class="vacio" style="padding:8px 0">No hay otro visitante que se le parezca.</div>');
+        ${imgRostro(c.cara)}
+        <div class="quien"><b>${esc(c.alias)}</b>${c.etiqueta ? ` · ${esc(c.etiqueta)}` : ''}<br>${parecidoTxt(c.similitud)} · vino ${c.veces} ${c.veces === 1 ? 'vez' : 'veces'}</div>
+        <div class="acc"><button data-si class="principal" style="width:auto">Es la misma</button><button data-no>No</button></div>
+      </div>`).join('') : '<div class="quien">No hay nadie que se le parezca.</div>') +
+    '<div class="acc"><button data-cerrar>Cerrar</button></div>';
+  caja.querySelector('[data-cerrar]').addEventListener('click', () => caja.remove());
   caja.querySelectorAll('[data-c]').forEach(el => {
-    const con = el.dataset.c;
-    el.querySelector('[data-si]').addEventListener('click', async () => {
-      // Se queda el más antiguo (el «original»); el otro se le suma.
-      const c = p.find(x => x.id === con);
-      const [ori, dest] = Date.parse(c.primera) < Date.parse(v?.primera) ? [id, con] : [con, id];
-      try {
-        const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(ori)}/unir`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: dest }) });
-        if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
-      } catch { return alert('No se pudo conectar con el aparato.'); }
-      cargarIdentificaciones(); cargarResumenVisitantes();
-    });
-    el.querySelector('[data-no]').addEventListener('click', async () => {
-      try {
-        const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/distinto`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con }) });
-        if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
-      } catch { return alert('No se pudo conectar con el aparato.'); }
-      el.remove();
-      fila.querySelector('[data-repe]')?.remove();
-    });
+    el.querySelector('[data-si]').addEventListener('click', () => unirConfirmado(id, el.dataset.c));
+    el.querySelector('[data-no]').addEventListener('click', () => descartarParecido(id, el.dataset.c, el));
   });
 }
 
