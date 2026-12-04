@@ -143,6 +143,11 @@
   .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
   .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
   .ident .acc select { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); }
+  .ident .cuerpo { width: 62px; height: 112px; flex: none; border-radius: 8px; object-fit: cover; background: color-mix(in srgb, var(--tinta) 8%, transparent); }
+  .coinc .lado .cuerpo { width: 56px; height: 100px; border-radius: 8px; object-fit: cover; }
+  .coinc .lado .fotos { display: flex; gap: 6px; align-items: center; }
+  .chip-ropa { display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; margin-top: 4px; background: color-mix(in srgb, var(--serie-1) 14%, transparent); color: var(--serie-1); font-weight: 600; }
+  .coinc .lado { width: auto !important; }
   .coinc-sec { margin: 4px 0 14px; }
   .coinc-sec > h3 { font-size: 14px; margin: 0 0 2px; }
   .coinc-sec > small { display: block; color: var(--tinta-3); margin-bottom: 8px; }
@@ -1677,6 +1682,9 @@ const nombreEstado = { reconocida: 'reconocida', pendiente: 'por confirmar', con
 const vecesTxt = n => n > 1 ? `visto ${n} veces` : 'primera vez';
 const urlCara = a => `${APARATO_BASE}/api/v1/caras/${encodeURIComponent(a)}`;
 // Si el recorte ya se podó, que no quede el icono de imagen rota.
+const imgCuerpo = (a, cls = 'cuerpo') => a
+  ? `<img class="${cls}" loading="lazy" alt="Cuerpo entero" src="${APARATO_BASE}/api/v1/cuerpos/${encodeURIComponent(a)}" onerror="this.style.visibility='hidden'">`
+  : '';
 const imgRostro = a => a
   ? `<img class="rostro" loading="lazy" alt="Rostro" src="${urlCara(a)}" onerror="this.style.visibility='hidden'">`
   : '<div class="rostro"></div>';
@@ -1770,7 +1778,8 @@ async function cargarVisitantes(lista) {
       visitantesLista.slice(0, visMostrar).map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
-        ${v.captura
+        ${v.cuerpo ? imgCuerpo(v.cuerpo) : ''}
+        ${v.cuerpo ? '' : v.captura
           ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}" onerror="this.removeAttribute('src');this.style.visibility='hidden'">`
           : '<div class="foto"></div>'}
         <div class="vis-cuerpo" style="flex:1;min-width:0">
@@ -1957,7 +1966,7 @@ async function cargarCoincidencias() {
     vistas.add(k);
     // A la izquierda el más antiguo (el que se queda si se unen).
     const [a, b] = Date.parse(o.primera) < Date.parse(v.primera) ? [o, v] : [v, o];
-    pares.push({ a, b, s: v.repetido.similitud, k });
+    pares.push({ a, b, s: v.repetido.similitud, ropa: v.repetido.ropa, k });
   }
   pares.sort((x, y) => y.s - x.s);
   const cuenta = $('#coincCuenta');
@@ -1981,13 +1990,14 @@ async function cargarCoincidencias() {
     caja.innerHTML = '<div class="vacio">Nada por confirmar. Cuando el sistema dude de dos caras, aparecerán aquí.</div>';
     return;
   }
-  const lado = v => `<div class="lado">${imgRostro(v.cara)}<b>${esc(v.alias)}</b><small>${v.veces > 1 ? `vino ${v.veces} veces` : 'vino 1 vez'} · ${cuando(v.ultima)}</small></div>`;
+  const lado = v => `<div class="lado"><div class="fotos">${imgRostro(v.cara)}${imgCuerpo(v.cuerpo)}</div><b>${esc(v.alias)}</b><small>${v.veces > 1 ? `vino ${v.veces} veces` : 'vino 1 vez'} · ${cuando(v.ultima)}</small></div>`;
   caja.innerHTML = pares.slice(0, coincMostrar).map(p => `
     <div class="coinc" data-a="${esc(p.a.id)}" data-b="${esc(p.b.id)}" data-k="${esc(p.k)}">
       ${lado(p.a)}<span class="igual">=</span>${lado(p.b)}
       <div class="decide">
         <div class="t">¿Son la misma persona?</div>
-        <div class="p">${parecidoTxt(p.s).replace(/^se/, 'Se')}. Si dices que sí, quedan como ${esc(p.a.alias)}.</div>
+        ${p.ropa != null && p.ropa >= 0.88 ? '<span class="chip-ropa">Misma ropa el mismo día</span>' : ''}
+        <div class="p">${parecidoTxt(p.s).replace(/^se/, 'Se')} de cara. Si dices que sí, quedan como ${esc(p.a.alias)}.</div>
         <div class="acc">
           <button data-si class="principal" style="width:auto">Sí, es la misma</button>
           <button data-no>No, son distintas</button>

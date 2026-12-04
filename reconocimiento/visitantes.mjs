@@ -21,6 +21,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { parecidoRopa, diaLocal } from './ropa.mjs';
 
 const coseno = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 
@@ -33,6 +34,8 @@ export class Visitantes {
    * @param {number} op.tomasMax  huellas por visitante (def. 12: de frente, de lado, con más y menos luz)
    */
   static REBAJA_MAX = 0.06;
+  // Desde aquí dos ropas se consideran «la misma» (0-1, Bhattacharyya).
+  static ROPA_MISMA = 0.88;
 
   constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300 } = {}) {
     // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
@@ -135,10 +138,54 @@ export class Visitantes {
       camara: meta.camara ?? null, captura: meta.captura ?? null,
       cara: meta.cara ?? null, caraTam: meta.caraTam ?? 0, clip: meta.clip ?? null,
     };
+    this._anotarRopa(v, meta);
     this.items.set(v.id, v);
     this._podar();
     this._guardar();
     return publico(v);
+  }
+
+  /**
+   * La ropa de hoy (y la foto de cuerpo entero). Solo se guarda la de hoy y
+   * ayer: entre días la ropa cambia y no sirve para reconocer a nadie.
+   */
+  _anotarRopa(v, meta) {
+    const dia = diaLocal(meta.ts ? Date.parse(meta.ts) : Date.now());
+    const ayer = diaLocal(Date.now() - 86400000);
+    if (meta.ropa) v.ropa = [...(v.ropa || []).filter(r => r.dia >= ayer), { dia, ...meta.ropa }].slice(-6);
+    if (meta.cuerpo) { v.cuerpo = meta.cuerpo; v.cuerpoDia = dia; }
+  }
+
+  /** Lo que más se parece `ropa` a la ropa que llevaba el visitante ese día (null si no hay). */
+  ropaDelDia(v, ropa, dia) {
+    let m = null;
+    for (const r of v.ropa || []) if (r.dia === dia) { const p = parecidoRopa(r, ropa); if (p != null && (m == null || p > m)) m = p; }
+    return m;
+  }
+
+  /** Lo que más se parece la ropa de dos visitantes un mismo día (null si nunca coincidieron). */
+  ropaEntre(a, b) {
+    let m = null;
+    for (const r of a.ropa || []) { const p = this.ropaDelDia(b, r, r.dia); if (p != null && (m == null || p > m)) m = p; }
+    return m;
+  }
+
+  /**
+   * Desempate por la ropa: la cara se parece algo (≥ umbralCara, por debajo
+   * del umbral normal) a alguien visto HOY con la misma ropa (≥ minRopa).
+   */
+  buscarPorRopa(huella, umbralCara, ropa, dia, minRopa) {
+    if (!ropa) return null;
+    let mejor = null;
+    for (const v of this.items.values()) {
+      const pr = this.ropaDelDia(v, ropa, dia);
+      if (pr == null || pr < minRopa) continue;
+      let s = -1;
+      for (const h of v.huellas) s = Math.max(s, coseno(huella, h));
+      if (s < umbralCara) continue;
+      if (!mejor || s > mejor.similitud) mejor = { visitante: v, similitud: +s.toFixed(4), ropa: pr };
+    }
+    return mejor;
   }
 
   /** El mismo visitante vuelve a aparecer. */
@@ -156,6 +203,7 @@ export class Visitantes {
     // otra persona, su cara y su huella contaminarían la ficha y atraerían
     // más errores.
     if (meta.aprender === false) { this._guardar(); return publico(v); }
+    this._anotarRopa(v, meta);
     if (meta.cara && (meta.caraTam ?? 0) >= (v.caraTam ?? 0) * 0.9) { v.cara = meta.cara; v.caraTam = meta.caraTam ?? 0; }
     // Se guarda la huella nueva solo si aporta: si es casi igual a una que ya
     // tiene (otra toma de frente con la misma luz) no ayuda a reconocerlo
@@ -243,6 +291,8 @@ export class Visitantes {
     }
     if (!d.cara || (o.caraTam ?? 0) > (d.caraTam ?? 0) * 1.3) { d.cara = o.cara ?? d.cara; d.caraTam = o.caraTam ?? d.caraTam; }
     if (!d.etiqueta && o.etiqueta) d.etiqueta = o.etiqueta;
+    if (o.ropa) d.ropa = [...(d.ropa || []), ...o.ropa].slice(-8);
+    if (o.cuerpo && (!d.cuerpo || Date.parse(o.ultima) > Date.parse(d.ultima))) { d.cuerpo = o.cuerpo; d.cuerpoDia = o.cuerpoDia; }
     if (o.distintos) d.distintos = [...new Set([...(d.distintos || []), ...o.distintos])].filter(x => x !== d.id);
     this.items.delete(origenId);
     this._guardar();
@@ -271,7 +321,7 @@ export class Visitantes {
     const no = new Set(v.distintos || []);
     return [...this.items.values()]
       .filter(w => w !== v && !no.has(w.id) && !(w.distintos || []).includes(v.id))
-      .map(w => ({ ...publico(w), similitud: +this.parecido(v, w).toFixed(3) }))
+      .map(w => ({ ...publico(w), similitud: +this.parecido(v, w).toFixed(3), ropa: this.ropaEntre(v, w) }))
       .filter(w => w.similitud >= minimo)
       .sort((x, y) => y.similitud - x.similitud).slice(0, n);
   }
@@ -299,8 +349,11 @@ export class Visitantes {
     return [...this.items.values()]
       .sort((a, b) => Date.parse(b.ultima) - Date.parse(a.ultima))
       .slice(0, n).map(v => {
-        const p = this.parecidos(v.id, 1, this.umbralRepetido)?.[0];
-        return { ...publico(v), repetido: p ? { id: p.id, alias: p.alias, numero: p.numero, similitud: p.similitud } : null };
+        // Posible repetido: cara bastante parecida, o algo parecida y con la
+        // misma ropa el mismo día.
+        const p = (this.parecidos(v.id, 4, 0.3) || []).find(w =>
+          w.similitud >= this.umbralRepetido || (w.ropa != null && w.ropa >= Visitantes.ROPA_MISMA && w.similitud >= 0.3));
+        return { ...publico(v), repetido: p ? { id: p.id, alias: p.alias, numero: p.numero, similitud: p.similitud, ropa: p.ropa } : null };
       });
   }
 
@@ -309,6 +362,6 @@ export class Visitantes {
 
 /** Todo menos las huellas. */
 export function publico(v) {
-  const { huellas, ...resto } = v;
-  return { ...resto, tomas: huellas.length };
+  const { huellas, ropa, distintos, ...resto } = v;
+  return { ...resto, tomas: huellas.length, ropaHoy: (ropa || []).some(r => r.dia === diaLocal()) };
 }

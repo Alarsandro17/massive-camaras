@@ -28,6 +28,7 @@ import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
+import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
 import { Capturas } from './capturas.mjs';
@@ -74,6 +75,16 @@ const caras = cfgRostros.activo ? new Caras({
   ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
   dias: cfgRostros.visitantesDias ?? 14,
 }) : null;
+// Fotos de cuerpo entero (cara + ropa hasta el pantalón), en su propio almacén.
+const cuerpos = cfgRostros.activo ? new Cuerpos({
+  dir: path.join(AQUI, 'cuerpos'),
+  ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
+  dias: cfgRostros.visitantesDias ?? 14,
+}) : null;
+// Desempate por la ropa: cara al menos así de parecida (por debajo del umbral
+// normal) Y la misma ropa que llevaba hoy alguien ya visto.
+const REBAJA_ROPA = cfgRostros.rebajaRopa ?? 0.1;
+const ROPA_MISMA = cfgRostros.ropaMisma ?? 0.88;
 // Mientras la persona sigue en cámara, cada cuánto se mira si hay una cara
 // mejor que la guardada.
 // Mientras la persona sigue en cámara se le siguen tomando caras: una cada
@@ -397,7 +408,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   m.lista.push({ h: h0, ok: q0.ok });
   const punt = cara.caja.w * (q0.frontal || 0.5) * (q0.ok ? 2 : 1);
   if (!m.mejor || punt > m.mejor.punt)
-    m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame) };
+    m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame), caja: { ...pista.caja } };
   if (m.lista.length < N_MUESTRAS && Date.now() - m.desde < MS_MUESTRAS) {
     if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} toma ${m.lista.length}/${N_MUESTRAS}${q0.ok ? '' : ' (floja: ' + q0.motivos.join(', ') + ')'}`);
     return { tipo: 'espera', pronto: true };
@@ -414,6 +425,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   if (coherentes.length && coherentes.length < usar.length) h = promedio(coherentes.map(x => x.h));
   if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} decide con ${coherentes.length || usar.length} de ${m.lista.length} tomas (${buenas.length} buenas)`);
   lb = m.mejor.lb; cara = m.mejor.cara; frame = m.mejor.frame;
+  // La ropa en el mismo instante que la mejor cara.
+  const ropa = descriptorRopa(frame, c.ancho || 640, c.alto || 360, m.mejor.caja);
+  let porRopa = false;
 
   let r = null, hallado = null;
   if (registro?.tamano) {
@@ -427,6 +441,14 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // desconocido llegó a dar 0,43 contra la de otro.
     const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
     hallado = visitantes.buscar(h, uVis);
+    // La cara sola no alcanza: ¿se parece algo a alguien visto HOY con la misma ropa?
+    if (!hallado && ropa) {
+      const pr = visitantes.buscarPorRopa(h, uVis - REBAJA_ROPA, ropa, diaLocal(), ROPA_MISMA);
+      if (pr) {
+        hallado = pr; porRopa = true;
+        log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(pr.visitante)} por cara ${pr.similitud.toFixed(2)} + misma ropa hoy ${pr.ropa.toFixed(2)}`);
+      }
+    }
     // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
     // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
     // espera a la siguiente (la pista se vuelve a mirar en un momento).
@@ -455,8 +477,10 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   let mismaVisita = false;
   if (r.tipo === 'visitante') {
     const vecesAntes = hallado?.visitante.veces ?? 0;
-    const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip,
-                   aprender: buenas.length > 0 && (hallado?.similitud ?? 1) >= Math.min(cfgRostros.umbralAprender ?? 0.55,
+    const cuerpo = guardarCuerpo(est, c, pista, frame, m.mejor.caja, ts);
+    const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip, ropa, cuerpo,
+                   // Reconocido gracias a la ropa: cuenta la visita, pero su cara no se aprende.
+                   aprender: !porRopa && buenas.length > 0 && (hallado?.similitud ?? 1) >= Math.min(cfgRostros.umbralAprender ?? 0.55,
                      // A quien ya se confirmó a mano se le aprende también al nivel confirmado.
                      hallado?.visitante.minConfirmado != null ? hallado.visitante.minConfirmado + 0.02 : 1) };
     const v = hallado
@@ -566,6 +590,22 @@ async function mejorarToma(est, c, p, r, carasFrame) {
       }
     }
   }
+}
+
+/**
+ * Foto de cuerpo entero de la pista: de la señal alta si está fresca (mucho
+ * más detalle de la ropa), si no del fotograma bajo de la mejor cara.
+ */
+function guardarCuerpo(est, c, pista, frame, cajaBaja, ts) {
+  if (!cuerpos) return null;
+  const anc = c.ancho || 640, alt = c.alto || 360;
+  const alta = est.lupa?.fresco();
+  if (alta) {
+    const kx = est.lupa.ancho / anc, ky = est.lupa.alto / alt, b = pista.caja;
+    return cuerpos.guardar(alta.rgb, est.lupa.ancho, est.lupa.alto,
+      { x: b.x * kx, y: b.y * ky, w: b.w * kx, h: b.h * ky }, { camara: c.id, pista: pista.id, ts });
+  }
+  return cuerpos.guardar(frame, anc, alt, cajaBaja, { camara: c.id, pista: pista.id, ts });
 }
 
 /** La cara de la pista `p` en este momento: { cara, lb } o null. */
@@ -1585,6 +1625,19 @@ http.createServer(async (req, res) => {
     const n = capturas.vaciar();
     emitir({ tipo: 'capturas_borradas', cuantas: n });
     return json(res, { borradas: n });
+  }
+
+  // --- fotos de cuerpo entero ---
+  const mcue = ruta.match(/^\/api\/v1\/cuerpos\/(.+)$/);
+  if (mcue && req.method === 'GET') {
+    const p = cuerpos?.ruta(decodeURIComponent(mcue[1]));
+    if (!p) return json(res, { error: 'foto no encontrada' }, 404);
+    try {
+      const img = fs.readFileSync(p);
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length,
+        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=600' });
+      return res.end(img);
+    } catch { return json(res, { error: 'foto no encontrada' }, 404); }
   }
 
   // --- recortes de cara ---
