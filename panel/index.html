@@ -143,6 +143,13 @@
   .ident .acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
   .ident .acc button, .ident .acc select { font-size: 12.5px; padding: 4px 9px; }
   .ident .acc select { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); }
+  .etq.repetido { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; cursor: pointer; }
+  .parec { margin-top: 10px; padding: 10px; border: 1px solid var(--borde); border-radius: 10px; background: var(--fondo); }
+  .parec .cand { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--borde); }
+  .parec .cand:first-of-type { border-top: 0; }
+  .parec .par { display: flex; gap: 4px; }
+  .parec .barra { height: 6px; border-radius: 3px; background: var(--borde); width: 90px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .parec .barra i { display: block; height: 100%; }
   .etq { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-left: 6px; font-weight: 600; }
   .etq.reconocida, .etq.confirmada { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
   .etq.pendiente { background: color-mix(in srgb, #e0a000 18%, transparent); color: #a06d00; }
@@ -1722,7 +1729,7 @@ async function cargarVisitantes(lista) {
           ? `<img class="foto" loading="lazy" alt="" src="${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(v.captura)}" onerror="this.removeAttribute('src');this.style.visibility='hidden'">`
           : '<div class="foto"></div>'}
         <div style="flex:1;min-width:0">
-          <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span style="font-weight:400">${esc(v.etiqueta)}</span>` : ''}<span class="etq pendiente">${vecesTxt(v.veces)}</span></div>
+          <div class="q">${esc(v.alias)}${v.etiqueta ? ` · <span style="font-weight:400">${esc(v.etiqueta)}</span>` : ''}<span class="etq pendiente">${vecesTxt(v.veces)}</span>${v.repetido ? `<span class="etq repetido" data-repe title="Pulsa para revisar">¿repetido de ${esc(v.repetido.alias)}? ${Math.round(v.repetido.similitud*100)} %</span>` : ''}</div>
           <div class="h">Primera vez ${horaCorta(v.primera)} · última ${horaCorta(v.ultima)}</div>
           <div class="acc">
             <button data-etiquetar class="principal" style="width:auto">${v.etiqueta ? 'Cambiar nota' : 'Etiquetar'}</button>
@@ -1736,7 +1743,8 @@ async function cargarVisitantes(lista) {
       const id = fila.dataset.vis;
       fila.querySelector('[data-etiquetar]').addEventListener('click', () => etiquetarVisitante(id));
       fila.querySelector('[data-olvidar]').addEventListener('click', () => olvidarVisitante(id));
-      fila.querySelector('[data-unir]').addEventListener('click', () => unirVisitante(id));
+      fila.querySelector('[data-unir]').addEventListener('click', () => revisarParecidos(id, fila));
+      fila.querySelector('[data-repe]')?.addEventListener('click', () => revisarParecidos(id, fila));
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
     });
   } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
@@ -1776,6 +1784,61 @@ async function cargarResumenVisitantes() {
     if (identFiltro === 'visitantes')
       $('#identNota').textContent = `Hoy: ${d.hoy.unicos} visitante${d.hoy.unicos === 1 ? '' : 's'}`;
   } catch { $('#pieVisitantes').textContent = 'sin conexión con el aparato'; }
+}
+
+/**
+ * Confirmar a mano: el reconocimiento nunca es seguro al 100 %. Se muestran,
+ * cara junto a cara, los visitantes que más se parecen a este (ordenados por
+ * parecido) y la persona decide: «Sí, es el mismo» los une; «No» lo recuerda
+ * para no volver a sugerirlo.
+ */
+function nivelParecido(s) {
+  return s >= 0.5 ? ['muy parecido', 'var(--ok)'] : s >= 0.38 ? ['parecido', '#d97706'] : ['poco parecido', 'var(--tinta-3)'];
+}
+async function revisarParecidos(id, fila) {
+  const viejo = fila.querySelector('.parec');
+  if (viejo) { viejo.remove(); return; }
+  const caja = document.createElement('div');
+  caja.className = 'parec'; caja.innerHTML = '<small>Buscando parecidos…</small>';
+  fila.querySelector('div[style*="flex:1"]').appendChild(caja);
+  let d;
+  try { d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/parecidos`, { cache: 'no-store' })).json(); }
+  catch { caja.innerHTML = '<small>No se pudo conectar con el aparato.</small>'; return; }
+  const v = visitantesLista.find(x => x.id === id);
+  const p = d.parecidos || [];
+  caja.innerHTML = `<small style="color:var(--tinta-3)">¿${esc(v?.alias || id)} es alguno de estos? Ordenados por parecido; compara las caras y decide tú.</small>` +
+    (p.length ? p.map(c => { const [t, col] = nivelParecido(c.similitud); return `
+      <div class="cand" data-c="${esc(c.id)}">
+        <div class="par">${imgRostro(v?.cara)}${imgRostro(c.cara)}</div>
+        <div style="flex:1;min-width:0">
+          <div class="q">${esc(c.alias)}${c.etiqueta ? ` · <span style="font-weight:400">${esc(c.etiqueta)}</span>` : ''}</div>
+          <div class="h"><span class="barra"><i style="width:${Math.max(4, Math.round(c.similitud * 100))}%;background:${col}"></i></span> ${Math.round(c.similitud * 100)} % · ${t} · visto ${c.veces} ${c.veces === 1 ? 'vez' : 'veces'}, última ${horaCorta(c.ultima)}</div>
+          <div class="acc"><button data-si class="principal" style="width:auto">Sí, es el mismo</button><button data-no>No es</button></div>
+        </div>
+      </div>`; }).join('') : '<div class="vacio" style="padding:8px 0">No hay otro visitante que se le parezca.</div>');
+  caja.querySelectorAll('[data-c]').forEach(el => {
+    const con = el.dataset.c;
+    el.querySelector('[data-si]').addEventListener('click', async () => {
+      // Se queda el más antiguo (el «original»); el otro se le suma.
+      const c = p.find(x => x.id === con);
+      const [ori, dest] = Date.parse(c.primera) < Date.parse(v?.primera) ? [id, con] : [con, id];
+      try {
+        const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(ori)}/unir`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: dest }) });
+        if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+      } catch { return alert('No se pudo conectar con el aparato.'); }
+      cargarIdentificaciones(); cargarResumenVisitantes();
+    });
+    el.querySelector('[data-no]').addEventListener('click', async () => {
+      try {
+        const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/distinto`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con }) });
+        if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
+      } catch { return alert('No se pudo conectar con el aparato.'); }
+      el.remove();
+      fila.querySelector('[data-repe]')?.remove();
+    });
+  });
 }
 
 /**

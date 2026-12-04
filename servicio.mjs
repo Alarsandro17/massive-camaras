@@ -1323,6 +1323,24 @@ http.createServer(async (req, res) => {
   const mapa = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/apariciones$/);
   if (mapa && req.method === 'GET')
     return json(res, { visitante: mapa[1], apariciones: actividad.apariciones(mapa[1]) });
+  // Candidatos a ser la misma persona, para confirmarlo a mano.
+  const mpar = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/parecidos$/);
+  if (mpar && req.method === 'GET') {
+    if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    const p = visitantes.parecidos(mpar[1], 6);
+    if (!p) return json(res, { error: 'ese visitante ya no está' }, 404);
+    return json(res, { visitante: mpar[1], parecidos: p });
+  }
+  const mdis = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/distinto$/);
+  if (mdis && req.method === 'POST') {
+    if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
+    try {
+      const { con } = JSON.parse(await leerCuerpo(req));
+      if (!visitantes.distinto(mdis[1], String(con || ''))) return json(res, { error: 'no se encontró alguno de los dos visitantes' }, 404);
+      log(`visitantes ${mdis[1]} y ${con} marcados como personas distintas`);
+      return json(res, { ok: true });
+    } catch (e) { return json(res, { error: e.message }, 400); }
+  }
   const munir = ruta.match(/^\/api\/v1\/visitantes\/(v\d+)\/unir$/);
   // «Es el mismo que…»: une un visitante con otro desde el panel.
   if (munir && req.method === 'POST') {

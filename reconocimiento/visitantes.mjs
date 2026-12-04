@@ -37,6 +37,8 @@ export class Visitantes {
     // Sin esto, cada vez que el rastreador perdía a la persona un instante (al
     // agacharse, contra un fondo oscuro) sumaba una visita: medido, 23 en un rato.
     this.segVisita = segVisita;
+    // Desde aquí se avisa en el panel «¿repetido?» (pares que conviene revisar).
+    this.umbralRepetido = 0.45;
     this.archivo = archivo;
     this.dias = dias;
     this.maximo = maximo;
@@ -202,9 +204,47 @@ export class Visitantes {
     }
     if (!d.cara || (o.caraTam ?? 0) > (d.caraTam ?? 0) * 1.3) { d.cara = o.cara ?? d.cara; d.caraTam = o.caraTam ?? d.caraTam; }
     if (!d.etiqueta && o.etiqueta) d.etiqueta = o.etiqueta;
+    if (o.distintos) d.distintos = [...new Set([...(d.distintos || []), ...o.distintos])].filter(x => x !== d.id);
     this.items.delete(origenId);
     this._guardar();
     return publico(d);
+  }
+
+  /**
+   * Parecido entre dos visitantes: la media de las 3 mejores coincidencias
+   * entre sus tomas (una sola toma buena por casualidad no basta).
+   */
+  parecido(a, b) {
+    const ss = [];
+    for (const h of a.huellas) for (const k of b.huellas) ss.push(coseno(h, k));
+    ss.sort((x, y) => y - x);
+    const top = ss.slice(0, 3);
+    return top.length ? top.reduce((x, y) => x + y, 0) / top.length : -1;
+  }
+
+  /**
+   * Los visitantes que más se parecen a `id`, para que una persona confirme
+   * si es el mismo. Se omiten los que ya se marcaron como «no es el mismo».
+   */
+  parecidos(id, n = 5, minimo = 0.2) {
+    const v = this.items.get(id);
+    if (!v) return null;
+    const no = new Set(v.distintos || []);
+    return [...this.items.values()]
+      .filter(w => w !== v && !no.has(w.id) && !(w.distintos || []).includes(v.id))
+      .map(w => ({ ...publico(w), similitud: +this.parecido(v, w).toFixed(3) }))
+      .filter(w => w.similitud >= minimo)
+      .sort((x, y) => y.similitud - x.similitud).slice(0, n);
+  }
+
+  /** Confirmado por una persona: `a` y `b` NO son el mismo; no volver a sugerirlo. */
+  distinto(a, b) {
+    const x = this.items.get(a), y = this.items.get(b);
+    if (!x || !y || x === y) return false;
+    x.distintos = [...new Set([...(x.distintos || []), b])];
+    y.distintos = [...new Set([...(y.distintos || []), a])];
+    this._guardar();
+    return true;
   }
 
   obtener(id) { return this.items.get(id) || null; }
@@ -219,7 +259,10 @@ export class Visitantes {
   listar(n = 50) {
     return [...this.items.values()]
       .sort((a, b) => Date.parse(b.ultima) - Date.parse(a.ultima))
-      .slice(0, n).map(publico);
+      .slice(0, n).map(v => {
+        const p = this.parecidos(v.id, 1, this.umbralRepetido)?.[0];
+        return { ...publico(v), repetido: p ? { id: p.id, alias: p.alias, numero: p.numero, similitud: p.similitud } : null };
+      });
   }
 
   get tamano() { return this.items.size; }
