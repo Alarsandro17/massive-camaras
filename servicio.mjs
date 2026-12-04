@@ -408,7 +408,11 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   m.lista.push({ h: h0, ok: q0.ok });
   const punt = cara.caja.w * (q0.frontal || 0.5) * (q0.ok ? 2 : 1);
   if (!m.mejor || punt > m.mejor.punt)
-    m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame), caja: { ...pista.caja } };
+    m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame), caja: { ...pista.caja },
+                // El cuerpo del MISMO instante que esta cara (de la señal alta si
+                // la hay). Si se recortara al decidir, segundos después, la pista
+                // pudo pasar a otra persona: cara de una y cuerpo de otra.
+                cuerpo: recorteCuerpo(est, c, pista.caja, frame) };
   if (m.lista.length < N_MUESTRAS && Date.now() - m.desde < MS_MUESTRAS) {
     if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} toma ${m.lista.length}/${N_MUESTRAS}${q0.ok ? '' : ' (floja: ' + q0.motivos.join(', ') + ')'}`);
     return { tipo: 'espera', pronto: true };
@@ -426,13 +430,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} decide con ${coherentes.length || usar.length} de ${m.lista.length} tomas (${buenas.length} buenas)`);
   lb = m.mejor.lb; cara = m.mejor.cara; frame = m.mejor.frame;
   // La ropa en el mismo instante que la mejor cara.
-  // De la señal alta si está fresca: de lejos, en la baja una persona mide
-  // menos de 60 px y no da para medir colores.
-  const altaR = est.lupa?.fresco();
-  const ropa = altaR
-    ? (() => { const kx = est.lupa.ancho / (c.ancho || 640), ky = est.lupa.alto / (c.alto || 360), b = pista.caja;
-               return descriptorRopa(altaR.rgb, est.lupa.ancho, est.lupa.alto, { x: b.x * kx, y: b.y * ky, w: b.w * kx, h: b.h * ky }); })()
-    : descriptorRopa(frame, c.ancho || 640, c.alto || 360, m.mejor.caja);
+  // La ropa, del mismo recorte que la mejor cara.
+  const rc = m.mejor.cuerpo;
+  const ropa = rc ? descriptorRopa(rc.rgb, rc.ancho, rc.alto, rc.caja) : null;
   let porRopa = false;
 
   let r = null, hallado = null;
@@ -483,7 +483,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   let mismaVisita = false;
   if (r.tipo === 'visitante') {
     const vecesAntes = hallado?.visitante.veces ?? 0;
-    const cuerpo = guardarCuerpo(est, c, pista, frame, m.mejor.caja, ts);
+    const cuerpo = rc && cuerpos ? cuerpos.guardar(rc.rgb, rc.ancho, rc.alto, rc.caja, { camara: c.id, pista: pista.id, ts }) : null;
     const meta = { ts, camara: c.id, captura, cara: caraArchivo, caraTam: cara.caja.w, clip, ropa, cuerpo,
                    // Reconocido gracias a la ropa: cuenta la visita, pero su cara no se aprende.
                    aprender: !porRopa && buenas.length > 0 && (hallado?.similitud ?? 1) >= Math.min(cfgRostros.umbralAprender ?? 0.55,
@@ -599,19 +599,26 @@ async function mejorarToma(est, c, p, r, carasFrame) {
 }
 
 /**
- * Foto de cuerpo entero de la pista: de la señal alta si está fresca (mucho
- * más detalle de la ropa), si no del fotograma bajo de la mejor cara.
+ * Copia el trozo del fotograma donde está la persona (con margen), de la
+ * señal alta si está fresca. Solo ese trozo: copiar el fotograma alto entero
+ * en cada toma serían 6 MB.
+ * Devuelve { rgb, ancho, alto, caja } con la caja en coordenadas del trozo.
  */
-function guardarCuerpo(est, c, pista, frame, cajaBaja, ts) {
-  if (!cuerpos) return null;
+function recorteCuerpo(est, c, cajaBaja, frame) {
   const anc = c.ancho || 640, alt = c.alto || 360;
   const alta = est.lupa?.fresco();
-  if (alta) {
-    const kx = est.lupa.ancho / anc, ky = est.lupa.alto / alt, b = pista.caja;
-    return cuerpos.guardar(alta.rgb, est.lupa.ancho, est.lupa.alto,
-      { x: b.x * kx, y: b.y * ky, w: b.w * kx, h: b.h * ky }, { camara: c.id, pista: pista.id, ts });
-  }
-  return cuerpos.guardar(frame, anc, alt, cajaBaja, { camara: c.id, pista: pista.id, ts });
+  const src = alta ? alta.rgb : frame, W = alta ? est.lupa.ancho : anc, H = alta ? est.lupa.alto : alt;
+  const kx = W / anc, ky = H / alt;
+  const b = { x: cajaBaja.x * kx, y: cajaBaja.y * ky, w: cajaBaja.w * kx, h: cajaBaja.h * ky };
+  const mx = b.w * 0.15, my = b.h * 0.06;
+  const x0 = Math.max(0, Math.floor(b.x - mx)), y0 = Math.max(0, Math.floor(b.y - my));
+  const x1 = Math.min(W, Math.ceil(b.x + b.w + mx)), y1 = Math.min(H, Math.ceil(b.y + b.h + my));
+  const w = x1 - x0, h = y1 - y0;
+  if (w < 8 || h < 16) return null;
+  const rgb = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) src.copy ? src.copy(rgb, y * w * 3, ((y0 + y) * W + x0) * 3, ((y0 + y) * W + x1) * 3)
+                                       : rgb.set(src.subarray(((y0 + y) * W + x0) * 3, ((y0 + y) * W + x1) * 3), y * w * 3);
+  return { rgb, ancho: w, alto: h, caja: { x: b.x - x0, y: b.y - y0, w: b.w, h: b.h } };
 }
 
 /** La cara de la pista `p` en este momento: { cara, lb } o null. */
