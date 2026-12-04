@@ -76,7 +76,12 @@ const caras = cfgRostros.activo ? new Caras({
 }) : null;
 // Mientras la persona sigue en cámara, cada cuánto se mira si hay una cara
 // mejor que la guardada.
-const MS_MEJORA = (cfgRostros.segMejora ?? 8) * 1000;
+// Mientras la persona sigue en cámara se le siguen tomando caras: una cada
+// MS_MEJORA, hasta TOMAS_PISTA buenas. Con ellas se afina su ficha y se
+// comprueba si en realidad era otro visitante ya conocido.
+const MS_MEJORA = (cfgRostros.segMejora ?? 2) * 1000;
+const TOMAS_PISTA = cfgRostros.tomasPorPaso ?? 8;
+
 const coseno = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 
 // Restos de visitantes que ya no existen (olvidados a mano, o podados por no
@@ -478,6 +483,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   // comprobar que sigue siendo la misma persona.
   r.itemId = item?.id ?? null;
   r.h0 = h;
+  r.tomas = [h];
   r.caraTam = cara.caja.w;
   r.ultMejora = Date.now();
   est.ident.set(pista.id, r);
@@ -509,28 +515,92 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
  */
 async function mejorarToma(est, c, p, r, carasFrame) {
   if (Date.now() - r.ultMejora < MS_MEJORA) return;
+  if ((r.tomas?.length ?? 0) >= TOMAS_PISTA) return;
   r.ultMejora = Date.now();
-  const cara = carasFrame.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
-                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
-  if (!cara || cara.caja.w < r.caraTam * 1.15) return;     // no es mejor que la que hay
+  if (r.tipo !== 'visitante' && r.tipo !== 'persona') return;
+
+  // La cara de ahora: de la lupa si hay señal alta; si no, de la señal baja.
+  const t = await caraDePista(est, c, p, carasFrame);
+  if (!t) return;
+  const q = calidadCara(t.lb, LADO, t.cara, cfgRostros.calidad);
+  if (!q.ok) return;                                         // solo tomas buenas
 
   let h;
-  try { h = await rostros.huella(est.lb, cara); } catch { return; }
+  try { h = await rostros.huella(t.lb, t.cara); } catch { return; }
   const umbral = cfgRostros.umbral ?? UMBRAL_COSENO;
-  const s = coseno(h, r.h0);
+  // ¿Sigue siendo la misma persona? Contra lo que ya se sabe de ESTA pista.
+  r.tomas ??= [r.h0];
+  const s = coseno(h, promedio(r.tomas));
   if (s < umbral) {
     log(`${c.id}: la pista #${p.id} ya no parece ${r.nombre} (${s.toFixed(2)}); se vuelve a identificar`);
     est.ident.delete(p.id);
     est.identidades.delete(p.id);
     return;
   }
+  r.tomas.push(h);
 
   const ts = new Date().toISOString();
-  const caraArchivo = caras?.guardar(est.lb, cara.caja, { camara: c.id, pista: p.id, ts }) ?? null;
+  const mayor = t.cara.caja.w > (r.caraTam ?? 0);
+  const caraArchivo = mayor ? caras?.guardar(t.lb, t.cara.caja, { camara: c.id, pista: p.id, ts }) ?? null : null;
   if (r.tipo === 'visitante')
-    visitantes?.mejorar(r.id, h, s, { ts, cara: caraArchivo, caraTam: cara.caja.w, clip: clips?.enCurso?.(c.id) ?? null });
-  if (r.itemId) identificaciones?.actualizarCara(r.itemId, caraArchivo);
-  r.caraTam = cara.caja.w;
+    visitantes?.mejorar(r.id, h, s, { ts, cara: caraArchivo, caraTam: mayor ? t.cara.caja.w : 0, clip: clips?.enCurso?.(c.id) ?? null });
+  if (mayor) {
+    if (r.itemId && caraArchivo) identificaciones?.actualizarCara(r.itemId, caraArchivo);
+    r.caraTam = t.cara.caja.w;
+  }
+
+  // ¿Era en realidad otro visitante? Con varias tomas la huella es más fiable
+  // que la primera decisión. Solo se corrige a quien NACIÓ en esta pista (un
+  // visitante nuevo que resultó repetido): a uno ya conocido no se le toca.
+  if (r.tipo === 'visitante' && r.nuevo && visitantes && r.tomas.length >= 3) {
+    const prom = promedio(r.tomas);
+    const uVis = cfgRostros.umbralVisitante ?? umbral;
+    const otro = visitantes.buscar(prom, uVis, r.id);
+    // buscar ya exige el umbral (el propio de cada visitante) y salta a los
+    // marcados como «no es el mismo».
+    if (otro) {
+      const d = fusionarVisitantes(r.id, otro.visitante.id);
+      if (d) {
+        log(`${c.id}: pista #${p.id} era ${Visitantes.rotulo(d)} (${otro.similitud.toFixed(2)} con ${r.tomas.length} tomas); el nuevo número se une a él`);
+        r.id = d.id; r.nombre = Visitantes.rotulo(d); r.nuevo = false; r.veces = d.veces;
+      }
+    }
+  }
+}
+
+/** La cara de la pista `p` en este momento: { cara, lb } o null. */
+async function caraDePista(est, c, p, carasFrame) {
+  const alta = est.lupa?.fresco();
+  if (alta) {
+    const anc = c.ancho || 640, alt = c.alto || 360;
+    const info = recortar(alta.rgb, est.lupa.ancho, est.lupa.alto, zonaCabeza(p.caja, anc, alt), anc, alt, est.lbLupa);
+    const enLupa = await rostros.detectar(est.lbLupa);
+    const cara = enLupa.filter(f => { const cv = deLupa(f.caja, info);
+                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); })
+                       .sort((a, b) => b.caja.w - a.caja.w)[0];
+    if (cara) { cara.paso = info.escala; return { cara, lb: est.lbLupa }; }
+  }
+  const cara = carasFrame.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
+                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
+  return cara ? { cara, lb: est.lb } : null;
+}
+
+/**
+ * Une el visitante `origen` al `destino` y lo refleja en todo: historial,
+ * actividad y quien esté ahora en cámara. Lo usan el panel («Sí, es la
+ * misma») y la corrección automática de arriba.
+ */
+function fusionarVisitantes(origen, destino) {
+  const d = visitantes?.unir(origen, destino);
+  if (!d) return null;
+  const rot = Visitantes.rotulo(d);
+  const n = identificaciones?.reasignar(origen, d.id, rot) ?? 0;
+  actividad.renombrarVisitante(origen, d.id);
+  for (const e of camaras.values())
+    for (const [k, x] of e.ident)
+      if (x.tipo === 'visitante' && (x.id === origen || x.id === d.id)) { x.id = d.id; x.nombre = rot; e.identidades.set(k, rot); }
+  log(`visitante ${origen} unido a ${d.id} (${d.tomas} tomas, ${n} entrada(s) de historial)`);
+  return d;
 }
 
 /** ¿El centro de la caja `a` cae dentro de la caja `b`? */
@@ -1375,15 +1445,8 @@ http.createServer(async (req, res) => {
     if (!visitantes) return json(res, { error: 'reconocimiento desactivado' }, 400);
     try {
       const { con } = JSON.parse(await leerCuerpo(req));
-      const d = visitantes.unir(munir[1], String(con || ''));
+      const d = fusionarVisitantes(munir[1], String(con || ''));
       if (!d) return json(res, { error: 'no se encontró alguno de los dos visitantes' }, 404);
-      const rot = Visitantes.rotulo(d);
-      const n = identificaciones?.reasignar(munir[1], d.id, rot) ?? 0;
-      actividad.renombrarVisitante(munir[1], d.id);
-      for (const e of camaras.values())
-        for (const [k, x] of e.ident)
-          if (x.tipo === 'visitante' && (x.id === munir[1] || x.id === d.id)) { x.id = d.id; x.nombre = rot; e.identidades.set(k, rot); }
-      log(`visitante ${munir[1]} unido a ${d.id} (${d.tomas} tomas, ${n} entrada(s) de historial)`);
       return json(res, { ok: true, visitante: d });
     } catch (e) { return json(res, { error: e.message }, 400); }
   }

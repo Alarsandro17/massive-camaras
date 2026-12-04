@@ -87,9 +87,11 @@ export class Visitantes {
   }
 
   /** El visitante más parecido si supera SU umbral, o null. */
-  buscar(huella, umbral) {
+  buscar(huella, umbral, excluir = null) {
     let mejor = null;
+    const no = excluir ? new Set([excluir, ...(this.items.get(excluir)?.distintos || [])]) : null;
     for (const v of this.items.values()) {
+      if (no?.has(v.id)) continue;
       let s = -1;
       for (const h of v.huellas) s = Math.max(s, coseno(huella, h));
       if (s < this.umbralDe(v, umbral)) continue;
@@ -98,6 +100,14 @@ export class Visitantes {
     if (!mejor) return null;
     mejor.similitud = +mejor.similitud.toFixed(4);
     return mejor;
+  }
+
+  /** Lo más que se parece `huella` a alguna toma del visitante `id`. */
+  similitudCon(id, huella) {
+    const v = this.items.get(id);
+    let s = -1;
+    for (const h of v?.huellas || []) s = Math.max(s, coseno(huella, h));
+    return s;
   }
 
   /** Tomas que guarda: más para quien se confirmó (se le conoce de más ángulos). */
