@@ -51,6 +51,7 @@ export class Lupa {
         trozo.copy(bufs[cual], lleno, o, o + n);
         lleno += n; o += n;
         if (lleno === tam) {
+          if (this.fallos) { this.log(`lupa: señal alta de vuelta tras ${this.fallos} intento(s)`); this.fallos = 0; }
           this.ultimo = { rgb: bufs[cual], ts: Date.now() };
           cual ^= 1; lleno = 0;
         }
@@ -58,10 +59,15 @@ export class Lupa {
     });
     let err = '';
     ff.stderr.on('data', d => { err = (err + d).slice(-300); });
+    ff.on('error', e => { err = e.message; });   // sin esto, un fallo al lanzar tumbaba el proceso
     ff.on('close', code => {
       this.ff = null; this.ultimo = null;
       if (this.parando) return;
-      this.log(`lupa: señal alta cortada (${code})${err ? ': ' + err.trim().split('\n').pop().slice(0, 100) : ''}; reintento en 15 s`);
+      // Con la cámara apagada esto se repetía cada 15 s toda la noche: se
+      // avisa del primer corte y luego cada 40 intentos (~10 min).
+      this.fallos = (this.fallos || 0) + 1;
+      if (this.fallos === 1 || this.fallos % 40 === 0)
+        this.log(`lupa: señal alta cortada (${code})${err ? ': ' + err.trim().split('\n').pop().slice(0, 100) : ''}; reintento cada 15 s (intento ${this.fallos})`);
       err = '';
       setTimeout(() => this.iniciar(), 15000);
     });

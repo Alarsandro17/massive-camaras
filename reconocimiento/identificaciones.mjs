@@ -94,6 +94,13 @@ export class Identificaciones {
 
   get pendientes() { return this.items.filter(i => i.estado === 'pendiente').length; }
 
+  /** Recortes de cara que el historial sigue enseñando. */
+  archivos() {
+    const s = new Set();
+    for (const i of this.items) if (i.cara) s.add(i.cara);
+    return s;
+  }
+
   /**
    * Borra todo el rastro de alguien en el historial. Olvidar a un visitante
    * tiene que olvidarlo del todo, no solo su huella.

@@ -45,6 +45,12 @@ const cfg = JSON.parse(fs.readFileSync(RUTA_CFG, 'utf8'));
 const LADO = 640;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
+// Un error suelto (una promesa sin catch en una petición, un temporizador) no
+// puede tumbar el conteo: nadie vuelve a arrancar el servicio solo. Se anota
+// con su traza y se sigue. Sin esto, Node cierra el proceso entero.
+process.on('unhandledRejection', e => log('ERROR sin capturar (promesa):', e?.stack || e));
+process.on('uncaughtException', e => log('ERROR sin capturar:', e?.stack || e));
+
 // ---------------------------------------------------------------- estado
 const camaras = new Map();     // id -> {cfg, tracker, linea, ultimaDet, fps, estado, arrancada}
 const eventos = [];            // histórico en memoria
@@ -69,17 +75,28 @@ const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
 const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
   ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14 })
   : null;
+// Las fotos que una ficha o el historial siguen enseñando no se borran por
+// llegar al máximo (solo al caducar). Medido: 130-390 caras nuevas al día con
+// un tope de 600; sin esto, en dos días los visitantes se quedaban sin foto.
+const fotosEnUso = () => {
+  const s = visitantes?.archivos() ?? new Set();
+  for (const a of identificaciones?.archivos() ?? []) s.add(a);
+  return s;
+};
 // Recortes de la cara (el «zoom» del rostro), en su propio almacén.
 const caras = cfgRostros.activo ? new Caras({
   dir: path.join(AQUI, 'caras'),
   ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
   dias: cfgRostros.visitantesDias ?? 14,
+  maximo: cfgRostros.carasMax ?? 3000,
+  enUso: fotosEnUso,
 }) : null;
 // Fotos de cuerpo entero (cara + ropa hasta el pantalón), en su propio almacén.
 const cuerpos = cfgRostros.activo ? new Cuerpos({
   dir: path.join(AQUI, 'cuerpos'),
   ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
   dias: cfgRostros.visitantesDias ?? 14,
+  enUso: fotosEnUso,
 }) : null;
 // Desempate por la ropa: cara al menos así de parecida (por debajo del umbral
 // normal) Y la misma ropa que llevaba hoy alguien ya visto.
@@ -172,6 +189,7 @@ function iniciarGiro(padre, hija) {
       '-f', 'flv', `${RTMP_BASE}/${rutaEntrada(hija)}`,
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
     ff.stderr.on('data', d => { const t = String(d).trim(); if (t) log(hija.id, 'giro 360:', t.slice(0, 110)); });
+    ff.on('error', e => log(hija.id, 'giro 360: no se pudo lanzar ffmpeg:', e.message));
     ff.on('close', () => { if (!g.parando) setTimeout(() => { if (!g.parando) lanzar(); }, 5000); });
     g.proc = ff;
   };
@@ -229,14 +247,8 @@ const clips = cfgClips.activo ? new Clips({
   crf: cfgClips.crf ?? 26,
 }) : null;
 
-// Si el proceso se para, cerramos los mp4 abiertos o quedan sin índice y
-// ningún reproductor los abre.
-if (clips) for (const s of ['SIGINT', 'SIGTERM'])
-  process.on(s, () => { clips.cerrarTodo(); setTimeout(() => process.exit(0), 800); });
-
 // --- actividad: tramos con gente, para la línea de tiempo de la grabación ---
 const actividad = new Actividad(path.join(AQUI, 'grabaciones', 'actividad.json'));
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => actividad.cerrarTodo());
 
 // --- capa nube (opcional: si no hay config, todo sigue funcionando local) ---
 const nube = new Nube(cfg.supabase || {});
@@ -665,6 +677,29 @@ function podarAlta() {
   }
 }
 
+/**
+ * Comprueba que MediaMTX siga teniendo las rutas de cada cámara y, si falta
+ * alguna, las vuelve a declarar. Solo avisa cuando cambia el motivo del
+ * fallo, para no llenar el registro mientras MediaMTX está caído.
+ */
+let avisoRutas = '';
+async function vigilarRutas() {
+  for (const c of (cfg.camaras || []).filter(x => x.rtspCamara || x.origen === 'rtmp')) {
+    try {
+      const falta = !(await medios.configurada(c.id)) ||
+                    (c.grabar !== false && !(await medios.configurada(`${c.id}-baja`)));
+      if (falta) {
+        await medios.declarar(c);
+        log(`${c.id}: MediaMTX había perdido su ruta (¿se reinició?); declarada de nuevo`);
+      }
+      avisoRutas = '';
+    } catch (e) {
+      if (e.message !== avisoRutas) log(`no se pudo comprobar la ruta de ${c.id} en MediaMTX: ${e.message}`);
+      avisoRutas = e.message;
+    }
+  }
+}
+
 /** La cara de la pista `p` en este momento: { cara, lb } o null. */
 async function caraDePista(est, c, p, carasFrame) {
   const alta = est.lupa?.fresco();
@@ -774,6 +809,9 @@ function arrancarCamara(c) {
     fps: 0, ms: 0, personas: 0, pistas: 0,
     desde: new Date().toISOString(),
     ultimoFrame: null,
+    ultimoMs: 0,           // Date.now() del último fotograma (para el vigía)
+    fallos: 0,             // intentos seguidos sin imagen (espera creciente)
+    erroresVistos: new Set(),  // líneas de error ya anotadas en esta caída
 
     // --- reconocimiento facial ---
     mejorCara: rostros ? new MejorCara() : null,
@@ -809,9 +847,11 @@ function arrancarCamara(c) {
     // hace el preprocesador de RT-DETR) y escupe RGB crudo por stdout.
     // Fuente: RTSP normalmente, o "webcam:<nombre>" para probar y para
     // enseñar el sistema funcionando sin instalar ninguna cámara.
+    // -timeout (µs): si la conexión se queda colgada sin datos, ffmpeg sale
+    // a los 10 s y se reintenta, en vez de esperar para siempre.
     const entrada = c.rtsp.startsWith('webcam:')
       ? ['-f', 'dshow', '-video_size', '1280x720', '-i', `video=${c.rtsp.slice(7)}`]
-      : ['-rtsp_transport', 'tcp', '-fflags', '+genpts', '-i', c.rtsp];
+      : ['-rtsp_transport', 'tcp', '-timeout', '10000000', '-fflags', '+genpts', '-i', c.rtsp];
 
     const ff = spawn(path.join(AQUI, 'ffmpeg.exe'), [
       '-hide_banner', '-loglevel', 'warning',
@@ -868,6 +908,13 @@ function arrancarCamara(c) {
             .filter(r => r?.tipo === 'visitante').map(r => r.id)));
           const cruces = est.linea.revisar(pistas.filter(p => !p.objeto), c.ancho || 640, c.alto || 360);
 
+          if (est.fallos) {
+            log(`${c.id}: señal de vuelta tras ${est.fallos} intento(s)`);
+            emitir({ tipo: 'camara_recuperada', camara: c.id, nombre: c.nombre });
+            est.fallos = 0;
+            est.erroresVistos.clear();
+          }
+          est.ultimoMs = Date.now();
           est.ms = Math.round(ms);
           est.fps = dt > 0 ? +(1 / dt).toFixed(1) : 0;
           // Personas = pistas firmes, no detecciones sueltas: una deteccion
@@ -951,7 +998,8 @@ function arrancarCamara(c) {
           // Se olvida la identidad de las pistas que el rastreador ya soltó del
           // todo (ni activas ni en su memoria de oclusiones). Mientras sigan
           // ahí, quien pasa tras una columna vuelve con la misma identidad.
-          if (est.ident.size) {
+          // (También si solo quedan tomas: cada una guarda dos imágenes de 1,2 MB.)
+          if (est.ident.size || est.muestras.size) {
             const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
             for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
             for (const k of est.muestras.keys()) if (!vivas.has(k)) est.muestras.delete(k);
@@ -1012,10 +1060,21 @@ function arrancarCamara(c) {
       }
     });
 
+    // Mientras la cámara está caída, cada intento repetía las mismas tres
+    // líneas de error cada 5 s (miles al día). Se anota el error del primer
+    // intento y, después, solo si cambia.
+    // Línea a línea: ffmpeg parte un mismo error en trozos distintos cada vez.
     ff.stderr.on('data', d => {
-      const t = d.toString().trim();
-      if (t) log(c.id, 'ffmpeg:', t.slice(0, 120));
+      for (const linea of d.toString().split(/\r?\n/)) {
+        const t = linea.trim();
+        if (!t) continue;
+        const k = t.replace(/@ [0-9a-f]+/g, '').slice(0, 120);
+        if (est.fallos && est.erroresVistos.has(k)) continue;
+        est.erroresVistos.add(k);
+        log(c.id, 'ffmpeg:', t.slice(0, 120));
+      }
     });
+    ff.on('error', e => log(c.id, 'no se pudo lanzar ffmpeg:', e.message));
 
     ff.on('close', code => {
       // Si la cámara se ha dado de baja, esto NO es una caída: es que la
@@ -1024,9 +1083,16 @@ function arrancarCamara(c) {
       if (est.parando) { log(c.id, 'ffmpeg cerrado por baja de la cámara'); return; }
 
       est.estado = 'caida';
-      emitir({ tipo: 'camara_caida', camara: c.id, nombre: c.nombre, codigo: code });
-      log(c.id, `ffmpeg terminó (${code}); reintentando en 5 s`);
-      setTimeout(() => { if (!est.parando) lanzar(); }, 5000);
+      est.fallos++;
+      // UN evento por caída, no uno por intento: antes, una noche sin cámara
+      // eran miles de «camara_caida» que echaban del histórico (tope 5000)
+      // a los cruces de verdad, y se mandaban todos a la nube y a los webhooks.
+      if (est.fallos === 1) emitir({ tipo: 'camara_caida', camara: c.id, nombre: c.nombre, codigo: code });
+      // Espera creciente: 5, 10, 20, 40, 60 s… Vuelve a 5 en cuanto hay imagen.
+      const seg = Math.min(60, 5 * 2 ** (est.fallos - 1));
+      if (est.fallos === 1 || est.fallos % 30 === 0)
+        log(c.id, `sin imagen (ffmpeg ${code}, intento ${est.fallos}); reintento en ${seg} s`);
+      setTimeout(() => { if (!est.parando) lanzar(); }, seg * 1000);
     });
 
     est.proc = ff;
@@ -1150,8 +1216,9 @@ const resumen = (id, e) => ({
 });
 
 // async porque la gestión de cámaras habla con MediaMTX y hay que esperar
-// su respuesta antes de contestar al panel.
-http.createServer(async (req, res) => {
+// su respuesta antes de contestar al panel. Quien lo llama (el servidor, más
+// abajo) recoge cualquier error y contesta 500 en vez de dejarlo suelto.
+async function atender(req, res) {
   const url = new URL(req.url, 'http://x');
   const ruta = url.pathname;
 
@@ -1172,7 +1239,9 @@ http.createServer(async (req, res) => {
     const id = decodeURIComponent(mact[1]);
     const desde = url.searchParams.get('desde') || new Date(Date.now() - 7 * 86400000).toISOString();
     const d = Date.parse(desde);
-    const marcas = (identificaciones?.listar({ n: 300 }) || [])
+    // La línea de tiempo cubre 7 días: con solo las 300 últimas, los días
+    // anteriores salían sin las marcas de quién pasó.
+    const marcas = (identificaciones?.listar({ n: 3000 }) || [])
       .filter(i => i.camara === id && Date.parse(i.ts) >= d)
       .map(i => ({ ts: i.ts, nombre: i.candidato?.nombre, cara: i.cara }));
     return json(res, { camara: id, desde, ahora: new Date().toISOString(),
@@ -1565,6 +1634,10 @@ http.createServer(async (req, res) => {
 
       let p;
       for (const h of v.huellas) p = registro.alta(pid, n, h, rol ? { rol } : {});
+      // Su historial pasa a la persona. Si se quedara a nombre del visitante,
+      // el siguiente arranque lo borraría (limpia el de visitantes que ya no existen).
+      identificaciones?.reasignar(v.id, pid, n);
+      actividad.renombrarVisitante(v.id, pid);
       visitantes.olvidar(v.id);
       // Quien esté ahora mismo en cámara con ese número pasa a tener nombre.
       for (const e of camaras.values())
@@ -1599,6 +1672,11 @@ http.createServer(async (req, res) => {
     const ok = visitantes.olvidar(mvis[1]);
     // Su rastro en el historial también: olvidar es olvidar del todo.
     const borradas = identificaciones?.olvidarDe(id => id === mvis[1]) ?? 0;
+    // Si ahora mismo está en cámara: fuera la etiqueta, y no se le vuelve a dar
+    // de alta en esta pasada (si era un falso «visitante», volvería a nacer).
+    for (const e of camaras.values())
+      for (const [k, x] of e.ident)
+        if (x.tipo === 'visitante' && x.id === mvis[1]) { e.ident.set(k, { tipo: 'nada' }); e.identidades.delete(k); }
     return json(res, ok ? { ok: true, historialBorrado: borradas } : { error: 'visitante no encontrado' }, ok ? 200 : 404);
   }
 
@@ -1796,11 +1874,28 @@ http.createServer(async (req, res) => {
     'GET  /api/v1/personas', 'POST /api/v1/personas {camara,id,nombre,rol}',
     'DELETE /api/v1/personas/:id',
   ] }, 404);
-}).listen(cfg.puerto || 4000, async () => {
+}
+
+const servidorApi = http.createServer(async (req, res) => {
+  try { await atender(req, res); }
+  catch (e) {
+    // Antes un fallo aquí (MediaMTX sin contestar, un JSON roto en disco)
+    // era una promesa rechazada sin dueño, y Node cerraba el servicio entero.
+    log('API', req.method, String(req.url).split('?')[0], 'falló:', e?.message || e);
+    if (!res.headersSent) json(res, { error: 'error interno: ' + (e?.message || e) }, 500);
+    else try { res.end(); } catch {}
+  }
+});
+// Puerto ocupado (otro servicio.mjs abierto): mejor parar que seguir sin API.
+servidorApi.on('error', e => { log('la API no pudo abrirse:', e.message); process.exit(1); });
+servidorApi.listen(cfg.puerto || 4000, async () => {
   log(`API escuchando en http://localhost:${cfg.puerto || 4000}/api/v1/`);
   if (cfg.apiKey) log('autenticación por X-API-Key activada');
   else log('SIN apiKey: la API está abierta. Pon una antes de exponerla.');
-  await cargarModelo();
+  // Sin modelo no hay conteo: mejor parar con el motivo a la vista que seguir
+  // con la API abierta y ninguna cámara analizando.
+  try { await cargarModelo(); }
+  catch (e) { log('no se pudo cargar el modelo de detección:', e.message); process.exit(1); }
 
   if (rostros) {
     const t = Date.now();
@@ -1829,9 +1924,23 @@ http.createServer(async (req, res) => {
     catch (e) { log(`no se pudo declarar ${c.id} en MediaMTX: ${e.message}`); }
   }
 
+  // MediaMTX olvida las rutas declaradas por API si se reinicia o recarga su
+  // configuración; sin esto el servicio se quedaba leyendo un 404 para siempre.
+  setInterval(vigilarRutas, 60000);
+
   // Grabación mixta: la alta solo se queda donde hubo gente.
   setInterval(podarAlta, 60000);
   setTimeout(podarAlta, 20000);
+
+  // Vigía de cámaras: un ffmpeg vivo pero sin entregar fotogramas no se cierra
+  // solo y la cámara se quedaba «activa» sin contar. Se le corta y se reconecta.
+  setInterval(() => {
+    for (const [id, e] of camaras)
+      if (e.proc && e.estado === 'activa' && Date.now() - e.ultimoMs > 30000) {
+        log(`${id}: sin fotogramas hace ${Math.round((Date.now() - e.ultimoMs) / 1000)} s; se reconecta`);
+        try { e.proc.kill(); } catch {}
+      }
+  }, 10000);
 
   // La madre de una 360 solo recibe: se analizan y se ven sus cuatro vistas.
   for (const c of cfg.camaras.filter(x => !x.vista360)) arrancarCamara(c);
@@ -1890,6 +1999,23 @@ http.createServer(async (req, res) => {
   }
 });
 
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => {
-  log('cerrando…'); for (const id of [...giros.keys()]) pararGiro(id); video.pararTodo(); process.exit(0);
-});
+/**
+ * Cierre ordenado, en UN solo sitio. Antes había tres manejadores de Ctrl+C y
+ * el último salía al instante: los mp4 de clips quedaban sin índice (ningún
+ * reproductor los abre) y los ffmpeg de cámara y lupa seguían vivos en Windows,
+ * con la cámara cogida, hasta matarlos a mano.
+ */
+let cerrando = false;
+function apagar() {
+  if (cerrando) return;
+  cerrando = true;
+  log('cerrando…');
+  try { actividad.cerrarTodo(); } catch (e) { log('actividad:', e.message); }
+  try { clips?.cerrarTodo(); } catch (e) { log('clips:', e.message); }
+  for (const id of [...camaras.keys()]) pararCamara(id);
+  for (const id of [...giros.keys()]) pararGiro(id);
+  try { video.pararTodo(); } catch {}
+  // Un momento para que los clips terminen de escribir su índice.
+  setTimeout(() => process.exit(0), clips ? 800 : 100);
+}
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, apagar);

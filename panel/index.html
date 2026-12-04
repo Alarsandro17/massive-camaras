@@ -54,6 +54,7 @@
   :root {
     color-scheme: light;
     --fondo:        #f4f4f1;
+    --fondo-2:      #ebebe6;   /* hundido: línea de tiempo, código, tejas */
     --superficie:   #fcfcfb;
     --borde:        #e3e2dd;
     --tinta:        #0b0b0b;
@@ -69,6 +70,7 @@
     :root:not([data-theme="light"]) {
       color-scheme: dark;
       --fondo:      #121211;
+      --fondo-2:    #20201e;
       --superficie: #1a1a19;
       --borde:      #2e2e2b;
       --tinta:      #f0efec;
@@ -82,7 +84,7 @@
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --fondo:#121211; --superficie:#1a1a19; --borde:#2e2e2b;
+    --fondo:#121211; --fondo-2:#20201e; --superficie:#1a1a19; --borde:#2e2e2b;
     --tinta:#f0efec; --tinta-2:#c3c2b7; --tinta-3:#85847c;
     --serie-1:#3987e5; --serie-2:#d95926; --ok:#4caf50; --mal:#e66767;
   }
@@ -134,7 +136,7 @@
   }
   .ident .q { font-weight: 600; }
   /* El zoom de la cara: lo que de verdad sirve para saber quién es. */
-  .ident .rostro, #tramoCara {
+  .ident .rostro {
     width: 84px; height: 84px; flex: none; border-radius: 50%; object-fit: cover;
     background: color-mix(in srgb, var(--tinta) 8%, transparent);
     border: 2px solid var(--borde);
@@ -769,21 +771,6 @@
   </div>
 </div>
 
-<!-- ================================== TRAMO DE VÍDEO de una identificación -->
-<div id="veloTramo" class="velo oculto">
-  <div class="caja ficha" style="max-width:720px">
-    <div class="titulo-fila" style="margin-bottom:8px">
-      <h2 id="tramoTitulo">Tramo de vídeo</h2>
-      <span class="crece"></span>
-      <button id="btnCerrarTramo" class="chico">Cerrar</button>
-    </div>
-    <img id="tramoCara" alt="Rostro" class="oculto" style="display:block;margin:0 auto 10px">
-    <video disablepictureinpicture id="tramoVideo" controls playsinline style="width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>
-    <img id="tramoFoto" alt="" class="oculto" style="width:100%;border-radius:8px">
-    <small id="tramoNota"></small>
-  </div>
-</div>
-
 <!-- ================================ DATOS DE CONEXIÓN · cámara que envía (RTMP) -->
 <div id="veloRtmp" class="velo oculto">
   <div class="caja ficha datos-rtmp" style="max-width:580px">
@@ -928,7 +915,8 @@ $('#formEntrada')?.addEventListener('submit', async e => {
   });
   if (error) $('#errorEntrada').textContent = traducir(error.message);
 });
-$('#btnSalir')?.addEventListener('click', () => sb.auth.signOut());
+// En modo demostración no hay sesión (sb es null): «Salir» vuelve al panel normal.
+$('#btnSalir')?.addEventListener('click', () => sb ? sb.auth.signOut() : location.assign(location.pathname));
 
 const traducir = m =>
   /invalid login/i.test(m) ? 'Correo o contraseña incorrectos.'
@@ -936,11 +924,22 @@ const traducir = m =>
   : m;
 
 if (sb) {
+  // Supabase avisa también al renovar el token (cada hora) y a veces al volver
+  // a la pestaña. Arrancar en cada aviso volvía a crear el canal en tiempo real
+  // mientras el anterior aún se cerraba, y las actualizaciones podían dejar de
+  // llegar sin decir nada. Se arranca una vez por sesión.
+  let arrancado = false;
   sb.auth.onAuthStateChange((_e, sesion) => {
     const dentro = !!sesion;
     $('#vistaEntrada').classList.toggle('oculto', dentro);
     $('#vistaPanel').classList.toggle('oculto', !dentro);
-    if (dentro) arrancar(); else pararRealtime();
+    if (dentro) { if (!arrancado) { arrancado = true; arrancar(); } }
+    else {
+      arrancado = false;
+      pararRealtime();
+      // Al salir se corta también el vídeo en vivo y las detecciones.
+      soltarTodas();
+    }
   });
   sb.auth.getSession();
 }
@@ -987,7 +986,7 @@ function arrancarDemo() {
     }
   }
   eventos.sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  pintarCamaras(); pintarMural(); pintarCifras(); cargarClips();
+  pintarCamaras(); pintarMural(); pintarCifras();
   // En demostración no hay configuración que traer del aparato: las
   // cámaras de esta vista son inventadas. Sin await, que esta función no
   // es async y el navegador se quedaba en la pantalla de acceso.
@@ -1023,7 +1022,6 @@ async function cargarEventos() {
  
   pintarCifras();
  
-  cargarClips();
 }
 
 /**
@@ -1038,7 +1036,7 @@ function escuchar() {
       if (eventos.length > 500) eventos.pop();
       pintarCifras();
       // La imagen tarda un instante en escribirse en disco tras el evento.
-      if (e.tipo === 'cruce') setTimeout(() => { cargarClips(); cargarIdentificaciones?.(); }, 1200);
+      if (e.tipo === 'cruce') setTimeout(() => cargarIdentificaciones?.(), 1200);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
       const i = camaras.findIndex(x => x.id === c.id);
@@ -1498,178 +1496,6 @@ $('#btnCopiarNetsh')?.addEventListener('click', e => copiar($('#rtmpNetsh').text
 $('#btnVerRtmp')?.addEventListener('click', () => { const id = editandoId; if (id) { cerrarFicha(); abrirDatosRtmp(id); } });
 
 /* ==========================================================================
-   PERSONAS REGISTRADAS · alta de caras desde la cámara
-
-   El aparato guarda una huella numérica de la cara, nunca la imagen, y solo
-   la usa al identificar a quien cruza la línea de conteo. Repetir el alta con
-   el mismo id añade una «toma»: más ángulos y luces, más acierto.
-
-   Esto habla con el APARATO, igual que las cámaras: la huella no sube a la nube.
-   ========================================================================== */
-let personasReg = [];
-let perId = null;          // id al que se añade una toma; null = persona nueva
-
-const slug = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '')
-  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-
-async function cargarPersonas() {
-  if (DEMO) return;
-  const lista = $('#listaPersonas');
-  if (!lista) return;
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/personas`, { cache: 'no-store' });
-    const d = r.ok ? await r.json() : null;
-    if (!d) throw new Error();
-    personasReg = d.personas || [];
-    $('#personasNota').textContent = d.activo === false ? 'reconocimiento desactivado' : '';
-    $('#btnRegistrar').disabled = d.activo === false;
-  } catch {
-    personasReg = [];
-    lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>';
-    return;
-  }
-  if (!personasReg.length) { lista.innerHTML = '<div class="vacio">Nadie registrado todavía.</div>'; return; }
-  lista.innerHTML = personasReg.map(p => `
-    <div class="ev" data-per="${esc(p.id)}">
-      <div style="flex:1">
-        <div style="font-weight:600">${esc(p.nombre)}</div>
-        <div style="font-size:12px;color:var(--tinta-3)">${esc(p.rol || 'sin rol')} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}</div>
-      </div>
-      <div class="acciones-cam">
-        <button data-toma>Añadir toma</button>
-        <button data-quitar>Quitar</button>
-      </div>
-    </div>`).join('');
-  lista.querySelectorAll('[data-per]').forEach(f => {
-    const id = f.dataset.per;
-    f.querySelector('[data-toma]').addEventListener('click', () => abrirPersona(id));
-    f.querySelector('[data-quitar]').addEventListener('click', () => quitarPersona(id));
-  });
-}
-
-function abrirPersona(id = null) {
-  if (DEMO) return alert('Estás en modo demostración.');
-  const p = personasReg.find(x => x.id === id);
-  perId = p ? p.id : null;
-  $('#personaTitulo').textContent = p ? `Añadir toma · ${p.nombre}` : 'Registrar persona';
-  $('#perNombre').value = p?.nombre ?? '';
-  $('#perNombre').disabled = !!p;
-  $('#perRol').value = p?.rol ?? '';
-  $('#perRol').disabled = !!p;
-  // Solo las cámaras que están analizando: sin imagen no hay cara que tomar.
-  const activas = configCamaras.filter(c => c.analizando);
-  $('#perCamara').innerHTML = (activas.length ? activas : configCamaras)
-    .map(c => `<option value="${esc(c.id)}">${esc(c.nombre)}${c.analizando ? '' : ' (sin imagen)'}</option>`).join('')
-    || '<option value="">No hay cámaras</option>';
-  $('#perMsg').classList.add('oculto');
-  $('#perOk').classList.add('oculto');
-  $('#veloPersona').classList.remove('oculto');
-  setTimeout(() => $(p ? '#btnTomarCara' : '#perNombre').focus(), 50);
-}
-const cerrarPersona = () => $('#veloPersona').classList.add('oculto');
-
-/** Nombre, id y rol del formulario, o null (y el motivo a la vista) si algo no vale. */
-function datosPersona() {
-  const msg = $('#perMsg');
-  msg.classList.add('oculto'); $('#perOk').classList.add('oculto');
-  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); return null; };
-
-  const nombre = $('#perNombre').value.trim();
-  if (!nombre) return fallo('Falta el nombre.');
-  const id = perId || slug(nombre);
-  if (!id) return fallo('El nombre necesita letras o números.');
-  // Mismo nombre = mismo id = las dos personas se mezclarían en una sola.
-  if (!perId && personasReg.some(x => x.id === id))
-    return fallo(`Ya hay alguien llamado «${nombre}». Usa «Añadir toma» en su fila, o distingue el nombre (por ejemplo con el apellido).`);
-  return { id, nombre, rol: $('#perRol').value.trim() };
-}
-
-/** Lo que se hace tras un alta buena: avisar, y dejar lista la siguiente toma. */
-async function personaRegistrada(p, nombre, id) {
-  const ok = $('#perOk');
-  ok.textContent = `Listo: ${p.nombre || nombre} · ${p.tomas} toma${p.tomas === 1 ? '' : 's'}. ` +
-    (perId ? 'Puedes añadir otra desde otro ángulo.' : 'Cierra, o pulsa de nuevo para otra toma.');
-  ok.classList.remove('oculto');
-  // La siguiente pulsación ya es otra toma de la misma persona.
-  perId = p.id || id;
-  $('#personaTitulo').textContent = `Añadir toma · ${p.nombre || nombre}`;
-  $('#perNombre').disabled = true; $('#perRol').disabled = true;
-  await cargarPersonas();
-}
-
-const sinConexion = () => location.protocol === 'https:'
-  ? 'No se puede registrar desde el panel publicado: las caras viven en el aparato.'
-  : 'No se pudo conectar con el aparato.';
-
-async function tomarCara() {
-  const b = $('#btnTomarCara'), msg = $('#perMsg');
-  const camara = $('#perCamara').value;
-  const dp = datosPersona();
-  if (!dp) return;
-  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
-  if (!camara) return fallo('No hay ninguna cámara con imagen.');
-
-  b.disabled = true; b.textContent = 'Mirando…';
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/personas`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ camara, id: dp.id, nombre: dp.nombre, ...(dp.rol ? { rol: dp.rol } : {}) }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) return fallo(d.error || `El aparato respondió ${r.status}.`);
-    await personaRegistrada(d.persona || {}, dp.nombre, dp.id);
-  } catch { fallo(sinConexion()); }
-  finally { b.disabled = false; b.textContent = 'Tomar cara y registrar'; }
-}
-
-/**
- * Reduce la foto antes de enviarla: una foto de celular pesa varios MB y la cara
- * se detecta igual de bien a 1024 px. Pasar por un canvas también quita los
- * metadatos (ubicación incluida) y deja siempre un JPEG.
- */
-async function fotoReducida(archivo, lado = 1024) {
-  const bmp = await createImageBitmap(archivo);   // respeta la orientación EXIF en los navegadores actuales
-  const k = Math.min(1, lado / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close?.();
-  return c.toDataURL('image/jpeg', 0.9);
-}
-
-async function subirFoto(archivo) {
-  const b = $('#btnFotoPersona'), msg = $('#perMsg');
-  const dp = datosPersona();
-  if (!dp || !archivo) return;
-  const fallo = t => { msg.textContent = t; msg.classList.remove('oculto'); };
-
-  b.disabled = true; b.textContent = 'Leyendo la foto…';
-  try {
-    let imagen;
-    try { imagen = await fotoReducida(archivo); }
-    catch { return fallo('No se pudo abrir esa imagen. Prueba con una foto JPEG o PNG.'); }
-    const r = await fetch(`${APARATO_BASE}/api/v1/personas/foto`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: dp.id, nombre: dp.nombre, ...(dp.rol ? { rol: dp.rol } : {}), imagen }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) return fallo(d.error || `El aparato respondió ${r.status}.`);
-    await personaRegistrada(d.persona || {}, dp.nombre, dp.id);
-  } catch { fallo(sinConexion()); }
-  finally { b.disabled = false; b.textContent = 'Subir una foto en su lugar'; $('#perArchivo').value = ''; }
-}
-
-async function quitarPersona(id) {
-  const p = personasReg.find(x => x.id === id);
-  if (!confirm(`¿Quitar a «${p?.nombre || id}»?\n\nSe borra su huella y dejará de ser reconocida.\nLos conteos que ya generó se conservan.`)) return;
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/personas/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
-  } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarPersonas();
-}
-
-$('#btnRegistrar')?.addEventListener('click', () => abrirPersona(null));
-
-/* ==========================================================================
    IDENTIFICACIONES · el historial y las dudas por confirmar
 
    Cuando alguien cruza y su cara se parece a una persona registrada pero NO
@@ -1698,20 +1524,28 @@ const imgRostro = a => a
   ? `<img class="rostro" loading="lazy" alt="Rostro" src="${urlCara(a)}" onerror="this.style.visibility='hidden'">`
   : '<div class="rostro"></div>';
 
-async function cargarIdentificaciones() {
+// Cada carga lleva un número; al volver de la red, si ya hubo otra más nueva
+// (cambió de pestaña, o el temporizador y un clic coincidieron), se descarta.
+// Sin esto una respuesta lenta pintaba visitantes debajo de la pestaña Historial.
+let identGen = 0;
+async function cargarIdentificaciones(op = {}) {
   if (DEMO) return;
   const lista = $('#listaIdent');
   if (!lista) return;
-  if (identFiltro === 'visitantes') return cargarVisitantes(lista);
   if (identFiltro === 'coincidencias') return cargarCoincidencias();
+  const gen = ++identGen, filtro = identFiltro;
+  const vigente = () => gen === identGen && identFiltro === filtro;
+  if (filtro === 'visitantes') return cargarVisitantes(lista, { ...op, vigente });
   try {
-    const q = identFiltro ? `?estado=${identFiltro}&n=60` : '?n=60';
+    const q = filtro ? `?estado=${filtro}&n=60` : '?n=60';
     const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones${q}`, { cache: 'no-store' });
     const d = await r.json();
+    if (!vigente()) return;
     if (!d.activo) { lista.innerHTML = '<div class="vacio">Reconocimiento facial desactivado.</div>'; return; }
     identItems = d.items || [];
     $('#identNota').textContent = d.pendientes ? `${d.pendientes} por confirmar` : '';
   } catch {
+    if (!vigente()) return;
     lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>';
     return;
   }
@@ -1721,9 +1555,6 @@ async function cargarIdentificaciones() {
       : 'Todavía no se ha identificado a nadie.'}</div>`;
     return;
   }
-  // Opciones para «es otra persona»: todas las registradas.
-  const otras = p => personasReg.filter(x => x.id !== p).map(x =>
-    `<option value="${esc(x.id)}">${esc(x.nombre)}</option>`).join('');
 
   lista.innerHTML = identItems.map(i => {
     const foto = i.captura
@@ -1735,7 +1566,6 @@ async function cargarIdentificaciones() {
     const etiqueta = i.estado === 'visitante' ? (i.nuevo ? 'nuevo' : vecesTxt(i.veces)) : (nombreEstado[i.estado] || i.estado);
     const acciones = i.estado === 'pendiente' ? `
         <button data-acc="confirmar" class="principal" style="width:auto">Sí, es ${esc(i.candidato.nombre)}</button>
-        ${otras(i.candidato.id) ? `<select data-otra><option value="">Es otra persona…</option>${otras(i.candidato.id)}</select>` : ''}
         <button data-acc="rechazar">No es nadie registrado</button>` : '';
     return `
       <div class="ident" data-id="${esc(i.id)}">
@@ -1756,7 +1586,6 @@ async function cargarIdentificaciones() {
   lista.querySelectorAll('.ident').forEach(fila => {
     const id = fila.dataset.id;
     fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
-    fila.querySelector('[data-otra]')?.addEventListener('change', e => { if (e.target.value) resolverIdent(id, 'otra', e.target.value); });
     fila.querySelector('[data-tramo]')?.addEventListener('click', () => {
       const i = identItems.find(x => x.id === id);
       if (i) verEnGrabacion(i.camara, Date.parse(i.ts) - 3000);
@@ -1773,17 +1602,33 @@ async function cargarIdentificaciones() {
 let visitantesLista = [];
 // Se muestran de 10 en 10 para no hacer una lista eterna.
 let visMostrar = 10;
-async function cargarVisitantes(lista) {
+let visFirma = '';
+/**
+ * @param {object} op
+ * @param {boolean} [op.forzar]   rehacer aunque nada haya cambiado (Mostrar más/menos)
+ * @param {() => boolean} [op.vigente]  false si llegó otra carga más nueva
+ */
+async function cargarVisitantes(lista, { forzar = false, vigente = () => true } = {}) {
   try {
     const r = await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' });
     const d = await r.json();
+    if (!vigente()) return;
     if (!d.activo) { lista.innerHTML = '<div class="vacio">Visitantes desactivados.</div>'; return; }
     visitantesLista = d.visitantes || [];
     if (!visitantesLista.length) {
       lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
       return;
     }
-    lista.innerHTML = `<small style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Las caras dudosas se confirman en «Confirmar coincidencias».</small>` +
+    // Se refresca cada 15 s y tras cada cruce. Rehacer la lista cerraba el menú
+    // «Más», los clips o la pregunta que la persona tenía abiertos, y recargaba
+    // todas las fotos. Ahora solo se rehace si cambió algo de lo que se ve, y
+    // nunca bajo el dedo de quien está decidiendo.
+    const firma = JSON.stringify([visMostrar, visitantesLista.length,
+      visitantesLista.slice(0, visMostrar).map(v => [v.id, v.alias, v.etiqueta, v.cara, v.cuerpo, v.veces, v.ultima])]);
+    const yaPintada = !!lista.querySelector('[data-lista-vis]');
+    if (!forzar && yaPintada && (firma === visFirma || lista.querySelector('details[open], .apar, .pregunta'))) return;
+    visFirma = firma;
+    lista.innerHTML = `<small data-lista-vis style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Las caras dudosas se confirman en «Confirmar coincidencias».</small>` +
       visitantesLista.slice(0, visMostrar).map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
@@ -1809,8 +1654,8 @@ async function cargarVisitantes(lista) {
       (visitantesLista.length > visMostrar
         ? `<div style="text-align:center;padding:12px 0;border-top:1px solid var(--borde)"><button data-mas>Mostrar ${Math.min(10, visitantesLista.length - visMostrar)} más</button> <small style="color:var(--tinta-3);margin-left:8px">${visMostrar} de ${visitantesLista.length}</small></div>`
         : visMostrar > 10 ? `<div style="text-align:center;padding:12px 0"><button data-menos>Mostrar menos</button></div>` : '');
-    lista.querySelector('[data-mas]')?.addEventListener('click', () => { visMostrar += 10; cargarVisitantes(lista); });
-    lista.querySelector('[data-menos]')?.addEventListener('click', () => { visMostrar = 10; cargarVisitantes(lista); lista.scrollIntoView({ block: 'start' }); });
+    lista.querySelector('[data-mas]')?.addEventListener('click', () => { visMostrar += 10; cargarIdentificaciones({ forzar: true }); });
+    lista.querySelector('[data-menos]')?.addEventListener('click', () => { visMostrar = 10; cargarIdentificaciones({ forzar: true }); lista.scrollIntoView({ block: 'start' }); });
     lista.querySelectorAll('[data-vis]').forEach(fila => {
       const id = fila.dataset.vis;
       const cerrarMenu = () => fila.querySelector('.mas-menu')?.removeAttribute('open');
@@ -1819,7 +1664,7 @@ async function cargarVisitantes(lista) {
       fila.querySelector('[data-unir]').addEventListener('click', () => { cerrarMenu(); revisarParecidos(id, fila); });
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
     });
-  } catch { lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
+  } catch { if (vigente()) { visFirma = ''; lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; } }
 }
 
 /** «hoy 11:51», «ayer 18:02», «2 dic 13:44». */
@@ -1936,7 +1781,10 @@ async function compararEnVideo(idA, idB, el) {
   const pintar = async (lado, v) => {
     const caja = velo.querySelector(`[data-l="${lado}"]`);
     const ap = await aparicionesDe(v.id);
-    const cab = `<div class="cab">${imgRostro(v.cara)}<div><b>${esc(v.alias)}</b><br><small style="color:var(--tinta-3)">${v.veces > 1 ? `vino ${v.veces} veces` : 'vino 1 vez'}</small></div></div>`;
+    // Si cerró la ventana mientras se buscaba, nada de crear vídeos sueltos
+    // que se quedarían descargando y reproduciendo en segundo plano.
+    if (!velo.isConnected) return;
+    const cab =`<div class="cab">${imgRostro(v.cara)}<div><b>${esc(v.alias)}</b><br><small style="color:var(--tinta-3)">${v.veces > 1 ? `vino ${v.veces} veces` : 'vino 1 vez'}</small></div></div>`;
     if (!ap.length) { caja.innerHTML = cab + '<div class="sin">No hay vídeo grabado de este visitante (se grabó antes de la grabación o ya se borró).</div>'; return; }
     caja.innerHTML = cab +
       `<video muted loop autoplay playsinline controls disablepictureinpicture></video>
@@ -2041,7 +1889,7 @@ async function cargarCoincidencias() {
     const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' })).json();
     if (!d.activo) return;
     coincLista = d.visitantes || [];
-  } catch { if (activa) lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; return; }
+  } catch { if (activa && identFiltro === 'coincidencias' && !coincManual) lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; return; }
   const porId = new Map(coincLista.map(v => [v.id, v]));
   const vistas = new Set(), pares = [];
   for (const v of coincLista) {
@@ -2058,7 +1906,10 @@ async function cargarCoincidencias() {
   const cuenta = $('#coincCuenta');
   cuenta.hidden = !pares.length;
   cuenta.textContent = pares.length;
-  if (!activa) return;
+  // Mientras llegaba la respuesta pudo cambiar de pestaña, o empezar a elegir
+  // caras («Unir a mano»): entonces no se le pinta encima.
+  if (!activa || identFiltro !== 'coincidencias' || coincManual ||
+      lista.querySelector('[data-ocupado]') || lista.querySelector('.elegir input:checked')) return;
   lista.innerHTML = `
     <div class="coinc-sec">
       <h3>Sugeridas por el sistema${pares.length ? ` · ${pares.length}` : ''}</h3>
@@ -2133,7 +1984,7 @@ async function etiquetarVisitante(id) {
       body: JSON.stringify({ etiqueta: texto }) });
     if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarIdentificaciones();
+  cargarIdentificaciones({ forzar: true });
 }
 
 /** Visitantes distintos de hoy: la cifra que de verdad le importa al hotel. */
@@ -2167,7 +2018,7 @@ async function unirConfirmado(id, con) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: queda }) });
     if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarIdentificaciones(); cargarResumenVisitantes(); cargarCoincidencias();
+  cargarIdentificaciones({ forzar: true }); cargarResumenVisitantes(); cargarCoincidencias();
 }
 async function descartarParecido(id, con, el) {
   try {
@@ -2205,36 +2056,15 @@ async function revisarParecidos(id, fila) {
   });
 }
 
-/**
- * El sistema creyó que eran dos personas y es una: se juntan. Las tomas del
- * repetido pasan al otro, que desde entonces la reconoce también así.
- */
-async function unirVisitante(id) {
-  const v = visitantesLista.find(x => x.id === id);
-  const otros = visitantesLista.filter(x => x.id !== id);
-  if (!otros.length) return alert('No hay otro visitante con quien juntarlo.');
-  // Por defecto, el más antiguo: suele ser el «original».
-  const sug = [...otros].sort((a, b) => Date.parse(a.primera) - Date.parse(b.primera))[0];
-  const txt = prompt(`${v?.alias || id} es en realidad el visitante número…\n(${otros.map(x => x.numero).join(', ')})`, sug.numero);
-  if (txt === null) return;
-  const dest = otros.find(x => String(x.numero) === String(txt).trim().replace(/^v/i, ''));
-  if (!dest) return alert('Ese número no está en la lista.');
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}/unir`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ con: dest.id }) });
-    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
-  } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarIdentificaciones(); cargarResumenVisitantes();
-}
-
 /* ==========================================================================
-   GRABACIÓN 24 H · línea de tiempo
-   MediaMTX graba cada cámara sin parar (trozos de 10 min, se borra lo de más
-   de 24 h) y sirve cualquier momento como mp4 por su puerto de reproducción.
+   GRABACIÓN · línea de tiempo (7 días)
+   MediaMTX graba cada cámara dos veces: una copia reducida continua
+   (<cámara>-baja) y la alta, de la que el servicio solo deja los trozos con
+   gente. Sirve cualquier momento como mp4 por su puerto de reproducción.
    Encima se pintan los tramos con personas que anota el servicio, y los del
    visitante elegido, para saltar directo a ellos en vez de buscar a ciegas.
    ========================================================================== */
-const grab = { cam: null, desde: 0, ahora: 0, rec: [], tramos: [], vis: [], visId: null, t0: null, base: '' };
+const grab = { cam: null, desde: 0, ahora: 0, rec: [], tramos: [], vis: [], t0: null, base: '' };
 // Ventana visible de la línea: por defecto las 24 h; con zoom, un trozo.
 grab.vI = null; grab.vF = null;
 const vI = () => grab.vI ?? grab.desde, vF = () => grab.vF ?? grab.ahora;
@@ -2254,30 +2084,42 @@ function ventana(span, centro) {
 }
 const tCursor = () => grab.t0 != null ? grab.t0 + ($('#grabVideo').currentTime || 0) * 1000 : null;
 
+// Como en identificaciones: la carga del minuto y un cambio de cámara podían
+// cruzarse, y la respuesta vieja dejaba barras de una cámara sobre otra.
+let grabGen = 0;
 async function cargarGrabacion() {
   if (DEMO) { $('#grabHora').textContent = 'En modo demostración no hay grabación.'; return; }
   const sel = $('#grabCam');
+  const gen = ++grabGen;
   try {
     {
       // Todas las cámaras registradas; las que funcionan primero y las caídas
       // marcadas (su grabación de antes de caerse se puede seguir viendo).
       const d = await (await fetch(`${APARATO_BASE}/api/v1/camaras`, { cache: 'no-store' })).json();
+      if (gen !== grabGen) return;
       const cams = (d.camaras || []).slice().sort((a, b) => (a.estado === 'caida') - (b.estado === 'caida'));
       const antes = sel.value;
       sel.innerHTML = cams.map(c => `<option value="${esc(c.id)}">${c.estado === 'caida' ? '○' : '●'} ${esc(c.nombre || c.id)}${c.estado === 'caida' ? ' · sin señal' : ''}</option>`).join('');
       if (antes && cams.some(c => c.id === antes)) sel.value = antes;
       else if (cams.length) sel.value = cams[0].id;
-      sel.onchange = () => { grab.cam = sel.value; grab.t0 = null; grab.vI = grab.vF = null; grab.todo = false; grab.vis = []; cargarGrabacion(); };
+      sel.onchange = () => {
+        // La cámara de antes seguía sonando debajo de la nueva.
+        const v = $('#grabVideo'); v.pause(); v.removeAttribute('src'); v.load();
+        grab.cam = sel.value; grab.t0 = null; grab.vI = grab.vF = null; grab.todo = false; grab.vis = []; cargarGrabacion();
+      };
     }
     grab.cam = sel.value;
     if (!grab.cam) return;
-    const a = await (await fetch(`${APARATO_BASE}/api/v1/camaras/${encodeURIComponent(grab.cam)}/actividad`, { cache: 'no-store' })).json();
+    const ra = await fetch(`${APARATO_BASE}/api/v1/camaras/${encodeURIComponent(grab.cam)}/actividad`, { cache: 'no-store' });
+    if (!ra.ok) throw new Error(`el aparato respondió ${ra.status}`);
+    const a = await ra.json();
+    if (gen !== grabGen) return;
     grab.base = a.reproduccion;
     grab.ahora = Date.parse(a.ahora);
     grab.desde = grab.ahora - 7 * 86400000;
     // Al abrir se ven las últimas 24 h; «7 días» muestra toda la semana.
     if (grab.vI == null && !grab.todo) { grab.vI = grab.ahora - 86400000; grab.vF = grab.ahora; }
-    grab.tramos = a.tramos.map(t => ({ ini: Date.parse(t.ini), fin: Date.parse(t.fin), max: t.max }));
+    grab.tramos = (a.tramos || []).map(t => ({ ini: Date.parse(t.ini), fin: Date.parse(t.fin), max: t.max }));
     // Grabación mixta: la baja es continua; la alta, solo donde hubo gente.
     const lista = async ruta => {
       try {
@@ -2286,10 +2128,11 @@ async function cargarGrabacion() {
       } catch { return []; }
     };
     const [alta, baja] = await Promise.all([lista(grab.cam), lista(grab.cam + '-baja')]);
+    if (gen !== grabGen) return;
     grab.alta = alta; grab.baja = baja;
     grab.rec = [...alta, ...baja].sort((a, b) => a.ini - b.ini);
     pintarLinea();
-  } catch { $('#grabHora').textContent = 'Sin conexión con el aparato.'; }
+  } catch { if (gen === grabGen) $('#grabHora').textContent = 'Sin conexión con el aparato.'; }
 }
 
 function pintarLinea() {
@@ -2351,11 +2194,26 @@ function reproducirEn(t) {
   const ruta = enAlta ? grab.cam : grab.cam + '-baja';
   // Hasta donde llega ese trozo (como mucho 5 min): así carga rápido.
   const tr = (enAlta ? grab.alta : grab.baja || []).find(r => ini >= r.ini && ini < r.fin);
-  const dur = Math.max(5, Math.min(300, Math.round(((tr ? tr.fin : ini + 300000) - ini) / 1000)));
+  let finTr = tr ? tr.fin : ini + 300000;
+  // En baja, solo hasta donde empieza la alta: si no, quien toca un poco antes
+  // de que llegue alguien veía toda la visita en calidad reducida.
+  if (!enAlta) { const sa = (grab.alta || []).find(r => r.ini > ini); if (sa) finTr = Math.min(finTr, sa.ini); }
+  const dur = Math.max(3, Math.min(300, Math.round((finTr - ini) / 1000)));
   grab.calidad = enAlta ? 'alta' : 'baja';
   v.src = `${grab.base}/get?path=${encodeURIComponent(ruta)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=${dur}&format=mp4`;
   // Al acabar el trozo, sigue con lo que venga (otra calidad u otro trozo).
-  v.onended = () => { if (grab.t0 != null) reproducirEn(grab.t0 + dur * 1000 + 50); };
+  v.onended = async () => {
+    if (grab.t0 !== ini) return;                       // ya se pidió otro momento
+    // Lo que de verdad duró (cerca del final, el trozo puede ser más corto).
+    const visto = Math.min(dur, v.currentTime || dur);
+    const sig = ini + visto * 1000 + 50;
+    // La grabación sigue creciendo: al llegar a lo último conocido se piden
+    // las listas otra vez. Antes decía «no se estaba grabando», y era falso.
+    const finConocido = grab.rec.reduce((m, r) => Math.max(m, r.fin), 0);
+    if (sig > finConocido - 2000) { await cargarGrabacion(); if (grab.t0 !== ini) return; }
+    if (visto < 1) { $('#grabHora').textContent = 'Has llegado a lo último grabado.'; return; }
+    reproducirEn(sig);
+  };
   v.onerror = () => { $('#grabHora').textContent = 'Ese tramo aún se está escribiendo o ya se borró. Prueba unos segundos antes.'; };
   v.play().catch(() => {});
   moverCursor();
@@ -2386,6 +2244,10 @@ function reproducirEn(t) {
     const a = arr; arr = null; L.classList.remove('arrastrando');
     if (a && !a.movio) tocarLinea(e);
   });
+  // Si el navegador pierde el puntero (alt-tab, un gesto del sistema), soltar:
+  // si no, el siguiente paso del ratón por encima arrastraba la línea sola.
+  for (const ev of ['pointercancel', 'lostpointercapture'])
+    L?.addEventListener(ev, () => { arr = null; L.classList.remove('arrastrando'); });
   // Rueda: acerca o aleja alrededor del punto donde está el ratón.
   L?.addEventListener('wheel', e => {
     if (!grab.ahora) return;
@@ -2397,7 +2259,9 @@ function reproducirEn(t) {
     const s = (vF() - vI()) * f;
     const frac = (t - vI()) / (vF() - vI());
     const total = grab.ahora - grab.desde;
-    if (s >= total) { grab.vI = grab.vF = null; return pintarLinea(); }
+    // Toda la semana: se marca, o el refresco del minuto volvía a las 24 h.
+    if (s >= total) { grab.vI = grab.vF = null; grab.todo = true; return pintarLinea(); }
+    grab.todo = false;
     const ns = Math.max(30000, s);
     grab.vI = Math.max(grab.desde, Math.min(grab.ahora - ns, t - frac * ns));
     grab.vF = grab.vI + ns;
@@ -2459,7 +2323,6 @@ async function verApariciones(id, fila) {
     // Solo lo que sigue dentro de los 7 días grabados.
     for (let k = ap.length - 1; k >= 0; k--) if (Date.parse(ap[k].fin) < Date.now() - 7 * 86400000) ap.splice(k, 1);
     grab.vis = ap.map(x => ({ camara: x.camara, ini: Date.parse(x.ini), fin: Date.parse(x.fin) }));
-    grab.visId = id;
     $('#grabVisNombre').textContent = v?.alias || id;
     if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en los últimos 7 días.</small>'; pintarLinea(); return; }
     const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
@@ -2467,15 +2330,18 @@ async function verApariciones(id, fila) {
     // ¿Hay vídeo de cada clip? Se pregunta al servidor de reproducción por
     // cada cámara implicada (una vez), y el que cae fuera queda desactivado.
     const recDe = {};
+    // Las dos grabaciones: la alta (donde hubo gente) y la baja, que es continua.
+    const listaRec = async ruta => {
+      const l = await (await fetch(`${grab.base || 'http://' + location.hostname + ':9996'}/list?path=${encodeURIComponent(ruta)}`, { cache: 'no-store' })).json();
+      return (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
+    };
     for (const cam of new Set(ap.map(x => x.camara))) {
-      try {
-        const l = await (await fetch(`${grab.base || 'http://' + location.hostname + ':9996'}/list?path=${encodeURIComponent(cam)}`, { cache: 'no-store' })).json();
-        recDe[cam] = (Array.isArray(l) ? l : []).map(s => ({ ini: Date.parse(s.start), fin: Date.parse(s.start) + s.duration * 1000 }));
-      } catch { recDe[cam] = null; }      // sin saber: se deja intentar
+      try { recDe[cam] = [...await listaRec(cam), ...await listaRec(cam + '-baja').catch(() => [])]; }
+      catch { recDe[cam] = null; }      // sin saber: se deja intentar
     }
     const conVideo = x => !recDe[x.camara] || recDe[x.camara].some(r => Date.parse(x.fin) >= r.ini && Date.parse(x.ini) <= r.fin);
     const conV = ap.filter(conVideo).length;
-    caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${conV} clip${conV === 1 ? '' : 's'} con vídeo en las últimas 24 h${conV < ap.length ? ` · ${ap.length - conV} de antes de que empezara la grabación` : ''}</small>` +
+    caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${conV} clip${conV === 1 ? '' : 's'} con vídeo en los últimos 7 días${conV < ap.length ? ` · ${ap.length - conV} de antes de que empezara la grabación` : ''}</small>` +
       ap.map((x, k) => conVideo(x)
         ? `<button data-k="${k}">▶ ${horaCorta(x.ini)}${x.aprox ? '' : ' · ' + durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`
         : `<button disabled title="No se estaba grabando en ese momento">${horaCorta(x.ini)} · sin vídeo</button>`).join('');
@@ -2493,8 +2359,11 @@ async function verEnGrabacion(camara, t) {
   const sel = $('#grabCam');
   if (camara && sel.value !== camara) { sel.value = camara; grab.vI = grab.vF = null; }
   await cargarGrabacion();
-  ventana(600, t);
   document.getElementById('tarjetaGrab').scrollIntoView({ behavior: 'smooth' });
+  // Si esa cámara ya no existe, el selector caía en la primera y se veía
+  // otra cámara a esa hora sin avisar.
+  if (camara && grab.cam !== camara) { $('#grabHora').textContent = 'No hay grabación de esa cámara (se quitó o aún no ha grabado).'; return; }
+  ventana(600, t);
   reproducirEn(t);
 }
 
@@ -2508,15 +2377,11 @@ async function olvidarVisitante(id) {
     const r = await fetch(`${APARATO_BASE}/api/v1/visitantes/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (!r.ok) return alert((await r.json().catch(() => ({}))).error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  cargarIdentificaciones();
+  cargarIdentificaciones({ forzar: true });
 }
 
 async function resolverIdent(id, accion, persona = null) {
   const it = identItems.find(x => x.id === id);
-  if (accion === 'otra') {
-    const p = personasReg.find(x => x.id === persona);
-    if (!confirm(`¿Era ${p?.nombre || persona}?\n\nSu cara de este momento se añadirá como una toma más de esa persona.`)) return cargarIdentificaciones();
-  }
   try {
     const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones/${encodeURIComponent(id)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2524,55 +2389,26 @@ async function resolverIdent(id, accion, persona = null) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return alert(d.error || `El aparato respondió ${r.status}.`);
   } catch { return alert('No se pudo conectar con el aparato.'); }
-  await cargarPersonas();          // cambió el número de tomas
-  await cargarIdentificaciones();
+  await cargarIdentificaciones({ forzar: true });
 }
 
-function verTramo(i) {
-  if (!i) return;
-  const v = $('#tramoVideo'), img = $('#tramoFoto'), nota = $('#tramoNota');
-  $('#tramoTitulo').textContent = `${i.asignada?.nombre || i.candidato?.nombre || 'Persona'} · ${horaCorta(i.ts)}`;
-  nota.textContent = '';
-  img.classList.add('oculto'); v.classList.remove('oculto');
-  const rc = $('#tramoCara');
-  rc.classList.toggle('oculto', !i.cara);
-  if (i.cara) rc.src = urlCara(i.cara);
-  // Si el clip no carga (todavía se está grabando, o ya se borró por
-  // antigüedad), al menos la foto del momento del cruce.
-  const sinClip = t => {
-    v.classList.add('oculto');
-    if (i.captura) {
-      img.src = `${APARATO_BASE}/api/v1/capturas/${encodeURIComponent(i.captura)}`;
-      img.classList.remove('oculto');
-    }
-    nota.textContent = t;
-  };
-  if (i.clip) {
-    v.onerror = () => sinClip('El vídeo todavía se está guardando o ya se borró (se conservan unos días). Esta es la foto del momento.');
-    v.src = `${APARATO_BASE}/api/v1/clips/${encodeURIComponent(i.clip)}`;
-    nota.textContent = 'El tramo incluye unos segundos antes y después de que la persona cruzara.';
-  } else sinClip('No se grabó vídeo de este momento. Esta es la foto del cruce.');
-  $('#veloTramo').classList.remove('oculto');
-}
-function cerrarTramo() {
-  const v = $('#tramoVideo');
-  v.pause(); v.removeAttribute('src'); v.load();
-  $('#veloTramo').classList.add('oculto');
-}
 
 document.querySelectorAll('.filtros-ident button').forEach(b => b.addEventListener('click', () => {
   identFiltro = b.dataset.filtro;
   coincManual = false;
   document.querySelectorAll('.filtros-ident button').forEach(x => x.classList.toggle('activo', x === b));
-  cargarIdentificaciones();
+  cargarIdentificaciones({ forzar: true });
 }));
-$('#btnCerrarTramo')?.addEventListener('click', cerrarTramo);
-$('#veloTramo')?.addEventListener('click', e => { if (e.target.id === 'veloTramo') cerrarTramo(); });
 // Las dudas llegan en cualquier momento: se mira cada 15 s, además de tras cada cruce.
 cargarIdentificaciones();
 cargarResumenVisitantes();
 cargarCoincidencias();
-setInterval(() => { if (!document.hidden) { cargarIdentificaciones(); cargarResumenVisitantes(); cargarCoincidencias(); } }, 15000);
+setInterval(() => {
+  if (document.hidden) return;
+  cargarIdentificaciones(); cargarResumenVisitantes();
+  // Con su pestaña abierta ya la carga cargarIdentificaciones; si no, solo pone al día el contador.
+  if (identFiltro !== 'coincidencias') cargarCoincidencias();
+}, 15000);
 
 /* Sub-navegación: la altura de la cabecera cambia con el tema y el ancho, así
    que se mide en vez de suponerla; y la sección actual se marca con un
@@ -2621,12 +2457,6 @@ setInterval(() => { if (!document.hidden) { cargarIdentificaciones(); cargarResu
     document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 })();
-$('#btnCerrarPersona')?.addEventListener('click', cerrarPersona);
-$('#btnTomarCara')?.addEventListener('click', tomarCara);
-$('#btnFotoPersona')?.addEventListener('click', () => { if (datosPersona()) $('#perArchivo').click(); });
-$('#perArchivo')?.addEventListener('change', e => subirFoto(e.target.files?.[0]));
-$('#veloPersona')?.addEventListener('click', e => { if (e.target.id === 'veloPersona') cerrarPersona(); });
-cargarPersonas();
 
 /* ==========================================================================
    VÍDEO EN VIVO · mural de cámaras y visor ampliado
@@ -2696,6 +2526,7 @@ function registrar(camara, video, canvas) {
 function soltar(s) {
   const i = superficies.indexOf(s);
   if (i >= 0) superficies.splice(i, 1);
+  clearTimeout(s.tCaida); clearTimeout(s.tReintento);
   if (s.pc) { try { s.pc.close(); } catch {} s.pc = null; }
   if (s.video) s.video.srcObject = null;
   if (!superficies.length) desconectarPistas();
@@ -2721,8 +2552,17 @@ async function arrancarWhep(s) {
     s.video.play().catch(() => {});
     estadoSuperficie(s, 'en vivo');
   };
+  // Antes una conexión caída (MediaMTX reiniciado, wifi) se quedaba en «sin
+  // señal» hasta recargar la página. Ahora se reintenta con espera creciente.
   pc.onconnectionstatechange = () => {
-    if (s.pc === pc && pc.connectionState === 'failed') estadoSuperficie(s, 'sin señal');
+    if (s.pc !== pc) return;
+    clearTimeout(s.tCaida);
+    const st = pc.connectionState;
+    if (st === 'connected') { s.intentos = 0; return; }
+    if (st === 'failed' || st === 'disconnected') {
+      estadoSuperficie(s, 'sin señal · reconectando…');
+      s.tCaida = setTimeout(() => reconectarWhep(s, pc), st === 'failed' ? 0 : 5000);
+    }
   };
 
   try {
@@ -2740,7 +2580,17 @@ async function arrancarWhep(s) {
     estadoSuperficie(s, location.protocol === 'https:'
       ? 'el vídeo está en la red del hotel'
       : 'sin vídeo: ' + e.message);
+    reconectarWhep(s, pc);
   }
+}
+
+function reconectarWhep(s, pc) {
+  if (s.pc !== pc || !superficies.includes(s)) return;
+  try { pc.close(); } catch {}
+  s.pc = null;
+  s.intentos = (s.intentos || 0) + 1;
+  const ms = Math.min(30000, 2000 * 2 ** Math.min(4, s.intentos - 1));
+  s.tReintento = setTimeout(() => { if (!s.pc && superficies.includes(s)) arrancarWhep(s); }, ms);
 }
 
 function estadoSuperficie(s, txt) {
@@ -2847,6 +2697,9 @@ function syncEvaluar() {
   if (nuevo !== RETARDO_CAJAS_MS) window.__ponRetardo?.(nuevo);
 }
 setInterval(syncMuestrear, 100);
+// «Viendo ahora» solo se repintaba al llegar datos: si el aparato callaba, se
+// quedaba congelado en el último número. Así caduca a los 5 s como debe.
+setInterval(pintarVivo, 1000);
 setInterval(syncEvaluar, 3000);
 
 function conectarPistas() {
@@ -2886,6 +2739,13 @@ function conectarPistas() {
   });
 
   fuentePistas.onerror = () => {
+    // Un error HTTP deja el EventSource CERRADO para siempre (no reintenta
+    // solo) y, como la variable seguía llena, nunca se volvía a abrir.
+    if (fuentePistas?.readyState === 2) {
+      try { fuentePistas.close(); } catch {}
+      fuentePistas = null;
+      setTimeout(() => { if (superficies.length) conectarPistas(); }, 5000);
+    }
     avisoPegado = true;
     vivoPorCamara.clear();
     pintarVivo();
@@ -2936,6 +2796,13 @@ function pintarUna(s, mostrar) {
   while (s.cola.length && s.cola[0].t <= ahora) marco = s.cola.shift();
   if (marco) s.ultimo = marco;
   if (!s.ultimo) return;
+  // Sin cajas nuevas desde hace 3 s: las últimas ya no valen. Antes se quedaban
+  // dibujadas sobre el vídeo y la cuenta tapaba el aviso de error.
+  if (ahora - s.ultimo.t > 3000) {
+    if (!s.rancio) { s.rancio = true; if (!avisoPegado) contarEn(s, '—'); }
+    return;
+  }
+  s.rancio = false;
 
   // Entre una actualización y la siguiente pasan ~285 ms (el aparato va a
   // 3-4 fps reales), y en ese rato una persona andando recorre media caja.
@@ -3021,7 +2888,9 @@ function pintarMural() {
   if (firma === n.dataset.firma) return;
   n.dataset.firma = firma;
 
-  soltarTodas();
+  // Solo las del mural: soltarlas todas cortaba también el visor grande abierto,
+  // que se quedaba en negro diciendo «en vivo».
+  for (const s of superficies.filter(x => !x.esVisor)) soltar(s);
 
   // La teja de añadir va siempre, incluso sin ninguna cámara: es la única
   // forma de salir de un panel vacío sin saber dónde buscar.
@@ -3105,80 +2974,6 @@ addEventListener('keydown', e => {
   if (!$('#veloCam').classList.contains('oculto')) cerrarFicha();
   else cerrarVisor();
 });
-
-
-/* ==========================================================================
-   CLIPS DE MOVIMIENTO
-
-   Un vídeo corto por cada episodio en que hubo gente delante, desde unos
-   segundos antes de que apareciera. Una imagen dice quién había; un clip
-   dice qué hizo, que es lo que hace falta cuando un conteo no cuadra.
-
-   Como las capturas: vienen del aparato, no de Supabase, y se quedan en el
-   hotel.
-   ========================================================================== */
-async function cargarClips() {
-  const n = $('#clips'), nota = $('#clipsNota');
-  if (!n) return;            // sustituidos por la grabación continua
-
-  if (DEMO) {
-    n.innerHTML = '<div class="vacio">En modo demostración no hay grabaciones reales.</div>';
-    return;
-  }
-
-  try {
-    const r = await fetch(`${APARATO_BASE}/api/v1/clips?n=8`, { cache: 'no-store' });
-    if (!r.ok) throw new Error(`el aparato respondió ${r.status}`);
-    const d = await r.json();
-
-    if (!d.activo) {
-      nota.textContent = '';
-      n.innerHTML = '<div class="vacio">Desactivado. No se está grabando nada.</div>';
-      return;
-    }
-
-    nota.textContent = `se conservan ${d.retencion.maximo} como máximo, ${d.retencion.dias} días`;
-
-    // Un clip recién cerrado aún no tiene índice escrito y ningún
-    // reproductor lo abre; el aparato lo marca y aquí no se ofrece.
-    const listos = d.clips.filter(c => c.listo);
-    if (!listos.length) {
-      n.innerHTML = `<div class="vacio">${d.clips.length
-        ? 'Terminando de guardar la última grabación…'
-        : 'Todavía no se ha grabado ningún movimiento.'}</div>`;
-      if (d.clips.length) setTimeout(cargarClips, 3000);
-      return;
-    }
-
-    n.innerHTML = listos.map(c => {
-      const h = new Date(c.ts).toLocaleTimeString('es-PE',
-        { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const f = new Date(c.ts).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' });
-      const cuantos = c.personas === 1 ? '1 persona' : `${c.personas} personas`;
-      return `
-        <div class="toma">
-          <div class="lienzo-wrap">
-            <video disablepictureinpicture src="${APARATO_BASE}/api/v1/clips/${encodeURIComponent(c.archivo)}"
-                   controls preload="metadata" playsinline
-                   style="width:100%;height:100%;object-fit:contain;background:#000"></video>
-          </div>
-          <div class="pie">
-            <div class="q">${cuantos} · ${c.segundos}s</div>
-            <div class="h">${f} · ${h}${c.motivo === 'tope' ? ' · continúa' : ''}</div>
-          </div>
-        </div>`;
-    }).join('');
-
-  } catch {
-    nota.textContent = '';
-    n.innerHTML = `<div class="vacio">${
-      location.protocol === 'https:'
-        ? 'No disponibles desde el panel publicado: las grabaciones están en el aparato, en la red del hotel.'
-        : 'No se pudo conectar con el aparato. ¿Está corriendo servicio.mjs?'
-    }</div>`;
-  }
-}
-
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 

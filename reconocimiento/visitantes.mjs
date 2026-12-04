@@ -338,6 +338,13 @@ export class Visitantes {
 
   obtener(id) { return this.items.get(id) || null; }
 
+  /** Fotos (cara y cuerpo) que alguna ficha sigue enseñando: no se podan por número. */
+  archivos() {
+    const s = new Set();
+    for (const v of this.items.values()) { if (v.cara) s.add(v.cara); if (v.cuerpo) s.add(v.cuerpo); }
+    return s;
+  }
+
   olvidar(id) {
     const ok = this.items.delete(id);
     if (ok) this._guardar();

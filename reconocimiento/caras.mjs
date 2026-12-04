@@ -25,9 +25,10 @@ export class Caras extends Almacen {
    * @param {number} op.maximo  cuántas se conservan (def. 600)
    * @param {number} op.dias    antigüedad máxima (def. 14, lo mismo que un visitante)
    * @param {number} op.lado    tamaño del recorte en px (def. 192)
+   * @param {() => Set<string>} [op.enUso]  recortes que no se borran por número
    */
   constructor(op = {}) {
-    super(op.dir, op.maximo ?? 600, op.dias ?? 14);
+    super(op.dir, op.maximo ?? 600, op.dias ?? 14, { enUso: op.enUso });
     this.ffmpeg = op.ffmpeg;
     this.lado = op.lado ?? 192;
     this.enCurso = 0;

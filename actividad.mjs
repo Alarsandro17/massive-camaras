@@ -94,11 +94,15 @@ export class Actividad {
   _volcar() {
     this._podar();
     if (!this._sucio) return;
-    fs.mkdirSync(path.dirname(this.archivo), { recursive: true });
-    const tmp = this.archivo + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, tramos: this.tramos }));
-    fs.renameSync(tmp, this.archivo);
-    this._sucio = false;
+    // Corre en un temporizador: un fallo de disco aquí (lleno, antivirus con
+    // el archivo cogido) no puede tumbar el servicio. Se reintenta en 10 s.
+    try {
+      fs.mkdirSync(path.dirname(this.archivo), { recursive: true });
+      const tmp = this.archivo + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, tramos: this.tramos }));
+      fs.renameSync(tmp, this.archivo);
+      this._sucio = false;
+    } catch { /* sigue sucio: el siguiente volcado lo intenta otra vez */ }
   }
 
   /** Tramos de una cámara entre dos instantes, incluido el que sigue abierto. */

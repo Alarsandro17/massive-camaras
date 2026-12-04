@@ -65,6 +65,8 @@ export class Transmision {
         const t = d.toString().trim();
         if (t) console.log(`[video ${camaraId}]`, t.slice(0, 120));
       });
+      // Sin manejador, un fallo al lanzar ffmpeg tumbaba el proceso entero.
+      p.on('error', e => console.log(`[video ${camaraId}] no se pudo lanzar ffmpeg: ${e.message}`));
 
       p.on('close', code => {
         const act = this._emisiones.get(camaraId);

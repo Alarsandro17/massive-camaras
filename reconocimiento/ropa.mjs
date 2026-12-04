@@ -78,10 +78,10 @@ export function parecidoRopa(a, b) {
 
 export class Cuerpos extends Almacen {
   /**
-   * @param {object} op  { dir, ffmpeg, maximo, dias, alto }
+   * @param {object} op  { dir, ffmpeg, maximo, dias, alto, enUso }
    */
   constructor(op = {}) {
-    super(op.dir, op.maximo ?? 600, op.dias ?? 14);
+    super(op.dir, op.maximo ?? 600, op.dias ?? 14, { enUso: op.enUso });
     this.ffmpeg = op.ffmpeg;
     this.alto = op.alto ?? 320;
     this.enCurso = 0;

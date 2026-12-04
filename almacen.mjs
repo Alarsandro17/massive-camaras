@@ -18,11 +18,16 @@ export class Almacen {
    * @param {string} dir     carpeta de los archivos
    * @param {number} maximo  cuántos se conservan como mucho
    * @param {number} dias    antigüedad máxima
+   * @param {object} [op]
+   * @param {() => Set<string>} [op.enUso]  archivos que algo sigue enseñando
+   *   (la cara de un visitante, la de una entrada del historial). Esos no se
+   *   borran por pasar del máximo, solo al caducar por fecha.
    */
-  constructor(dir, maximo, dias) {
+  constructor(dir, maximo, dias, { enUso = null } = {}) {
     this.dir = dir;
     this.maximo = maximo;
     this.dias = dias;
+    this.enUso = enUso;
     this.indice = [];        // más reciente primero
     this.descartados = 0;    // no se pudieron grabar por carga
 
@@ -68,8 +73,16 @@ export class Almacen {
       sobran.push(e.archivo); return false;
     });
     if (this.indice.length > this.maximo) {
-      for (const e of this.indice.slice(this.maximo)) sobran.push(e.archivo);
-      this.indice = this.indice.slice(0, this.maximo);
+      // Por número se van primero los más viejos, pero nunca uno en uso:
+      // borrarlo dejaba la ficha de un visitante con la foto rota.
+      let usados = null;
+      try { usados = this.enUso?.() || null; } catch { usados = null; }
+      const quedan = [];
+      this.indice.forEach((e, i) => {
+        if (i < this.maximo || usados?.has(e.archivo)) quedan.push(e);
+        else sobran.push(e.archivo);
+      });
+      this.indice = quedan;
     }
 
     for (const a of sobran) {

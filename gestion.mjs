@@ -290,9 +290,14 @@ export class Medios {
    * 10 fps, ~400 kb/s) que se graba SIEMPRE, para no perder nada. La ruta
    * normal, en alta, se graba en trozos de 1 min y el servicio borra los
    * trozos sin gente (ver podarAlta en servicio.mjs).
+   *
+   * El ffmpeg que la produce cuelga de la ruta PRINCIPAL con runOnReady:
+   * MediaMTX lo arranca cuando la cámara tiene imagen y lo para cuando se
+   * corta. Antes iba en runOnInit de la ruta baja y, con la cámara apagada,
+   * se relanzaba cada 5 s contra un 404 toda la noche.
    */
-  async declararBaja(cam) {
-    const ff = [
+  _comandoBaja(cam) {
+    return [
       './ffmpeg.exe', '-hide_banner', '-loglevel', 'error',
       '-rtsp_transport', 'tcp', '-i', `${this.rtsp}/${cam.id}`,
       '-an', '-vf', 'scale=960:540,fps=10',
@@ -300,13 +305,29 @@ export class Medios {
       '-b:v', '400k', '-maxrate', '600k', '-bufsize', '800k', '-g', '20',
       '-f', 'rtsp', '-rtsp_transport', 'tcp', `${this.rtsp}/${cam.id}-baja`,
     ].join(' ');
-    await this._ruta(`${cam.id}-baja`, { source: 'publisher', record: true, runOnInit: ff, runOnInitRestart: true });
+  }
+
+  /**
+   * La ruta baja va ANTES que la principal: en cuanto la principal tiene
+   * imagen lanza el ffmpeg que publica en ella. runOnInit se vacía a propósito:
+   * un PATCH solo cambia lo que se le manda, y las rutas declaradas antes lo
+   * llevaban puesto.
+   * @returns {object} lo que hay que añadir a la ruta principal
+   */
+  async _prepararBaja(cam) {
+    if (cam.grabar === false) {
+      await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(cam.id + '-baja')}`);
+      return { runOnReady: '' };
+    }
+    await this._ruta(`${cam.id}-baja`, { source: 'publisher', record: true, runOnInit: '', runOnInitRestart: false });
+    return { runOnReady: this._comandoBaja(cam), runOnReadyRestart: true };
   }
 
   async declarar(cam) {
     const lectura = {
       rtspTransport: 'tcp',       // UDP se pierde en wifi y la imagen se rompe
       sourceOnDemand: false,      // queremos el flujo abierto para analizar
+      ...(await this._prepararBaja(cam)),
     };
 
     if (cam.origen === 'rtmp') {
@@ -315,14 +336,12 @@ export class Medios {
       // publique.
       await this._ruta(rutaEntrada(cam), { source: 'publisher' });
       await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, recordSegmentDuration: '1m', source: `${this.rtsp}/${rutaEntrada(cam)}` });
-      if (cam.grabar !== false) await this.declararBaja(cam);
       return;
     }
 
     // Grabación continua de 24 h (ver pathDefaults en mediamtx.yml). Se puede
     // apagar por cámara con "grabar": false.
     await this._ruta(cam.id, { ...lectura, record: cam.grabar !== false, recordSegmentDuration: '1m', source: cam.rtspCamara });
-    if (cam.grabar !== false) await this.declararBaja(cam);
   }
 
   /** @param {string|object} cam  el id, o la cámara entera (una RTMP lleva dos rutas) */
@@ -331,6 +350,15 @@ export class Medios {
     await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(c.id)}`);
     await this._peticion('DELETE', `/v3/config/paths/delete/${encodeURIComponent(c.id + '-baja')}`).catch(() => {});
     if (c.origen === 'rtmp' && c.claveEntrada) await this.quitarRuta(rutaEntrada(c));
+  }
+
+  /**
+   * ¿Tiene MediaMTX esta ruta en su configuración? Lanza si MediaMTX no
+   * contesta (para no confundir «no está» con «no se pudo preguntar»).
+   */
+  async configurada(nombre) {
+    const r = await this._peticion('GET', `/v3/config/paths/get/${enc(nombre)}`);
+    return r.status !== 404;
   }
 
   /** Borra una ruta suelta. Al borrar la de entrada se corta a quien esté publicando. */
