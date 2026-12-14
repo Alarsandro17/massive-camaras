@@ -1,0 +1,103 @@
+{
+  "puerto": 4000,
+  "_medios": "API de MediaMTX, para dar de alta y de baja camaras sin reiniciarlo. El usuario y la clave tienen que coincidir con el usuario con permiso action:api de mediamtx.yml.",
+  "medios": {
+    "api": "http://localhost:9997",
+    "usuario": "backend",
+    "clave": "CLAVE-DEL-BACKEND"
+  },
+  "apiKey": "",
+  "modelo": "modelos/rtdetr.onnx",
+  "proveedores": [
+    "webgpu",
+    "cpu"
+  ],
+  "webhooks": [],
+  "_rostros": "Reconocimiento facial. Pensado para entornos pequeños (personal del hotel, decenas de personas). Las caras se miran a fpsCaras (menos que el conteo) y la identificación ocurre UNA vez por persona, al cruzar la línea. umbral: coseno a partir del cual se considera la misma persona; 0.363 es el que recomienda OpenCV para SFace. Subirlo = menos falsos positivos y más gente sin identificar.",
+  "rostros": {
+    "activo": true,
+    "proveedores": [
+      "cpu"
+    ],
+    "fpsCaras": 2,
+    "umbralCara": 0.7,
+    "umbral": 0.363,
+    "archivo": "reconocimiento/personas.json",
+    "depurarCalidad": true,
+    "umbralVisitante": 0.55,
+    "umbralAprender": 0.55,
+    "extraFlojas": 0.08,
+    "calidad": {
+      "anchoMin": 75,
+      "nitidezMin": 10
+    },
+    "umbralRepetido": 0.65,
+    "anchoRealMin": 80
+  },
+  "_capturas": "Momentos de deteccion: guarda una imagen del frame cada vez que alguien cruza la linea. Es lo UNICO del sistema que almacena imagenes de personas; apagarlo devuelve el producto a no guardar ninguna. Las imagenes viven en el disco del aparato y NO suben a la nube. maximo y dias podan solos: el plazo corto es deliberado, la Ley 29733 pide no conservar el dato mas de lo necesario.",
+  "capturas": {
+    "activo": true,
+    "carpeta": "capturas",
+    "maximo": 200,
+    "dias": 7,
+    "calidad": 6
+  },
+  "_clips": "Clips cortos de los episodios de movimiento: se graba desde unos segundos ANTES de que aparezca gente hasta unos segundos despues de que se vaya. colaSeg = segundos previos incluidos; rematSeg = calma antes de cerrar; maxSeg = tope por clip, para que un pasillo concurrido no grabe sin fin. La memoria no crece con la duracion: solo se guarda en RAM el anillo previo (colaSeg), el resto lo codifica ffmpeg sobre la marcha. Igual que las capturas: se queda en el aparato, no sube a la nube, y activo:false deja de grabar nada.",
+  "clips": {
+    "activo": false,
+    "carpeta": "clips",
+    "colaSeg": 2,
+    "rematSeg": 3,
+    "maxSeg": 20,
+    "maximo": 60,
+    "dias": 7,
+    "crf": 26
+  },
+  "_supabase": "Rellena esto cuando crees el proyecto. La serviceKey salta RLS: vive SOLO aquí, en el aparato, nunca en el navegador. Deja url vacío y todo sigue funcionando en local.",
+  "supabase": {
+    "url": "",
+    "serviceKey": "",
+    "hotelId": "11111111-1111-1111-1111-111111111111",
+    "latidoSeg": 5
+  },
+  "_transmision": "Envío de video bajo demanda. Necesita un servidor de medios (MediaMTX en un VPS). Déjalo vacío y el conteo funciona igual, solo sin video remoto.",
+  "transmision": {
+    "destino": "",
+    "verUrl": "",
+    "clave": "",
+    "graciaSeg": 30
+  },
+  "_pruebaWebcam": "Para probar o demostrar sin instalar camaras, anade a camaras: {\"id\":\"prueba\",\"nombre\":\"Webcam\",\"rtsp\":\"webcam:Integrated Camera\",\"ancho\":1280,\"alto\":720,\"fps\":5,\"umbral\":0.5,\"linea\":{\"a\":{\"x\":0.5,\"y\":0.1},\"b\":{\"x\":0.5,\"y\":0.9}}}",
+  "camaras": [
+    {
+      "id": "panda",
+      "nombre": "Uniarch Panda",
+      "ubicacion": "Prueba rostros",
+      "origen": "rtsp",
+      "rtsp": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1",
+      "ancho": 640,
+      "alto": 360,
+      "fps": 5,
+      "umbral": 0.5,
+      "linea": {
+        "a": {
+          "x": 0.5,
+          "y": 0.1
+        },
+        "b": {
+          "x": 0.5,
+          "y": 0.9
+        },
+        "margen": 0.03,
+        "confirmar": 2
+      },
+      "rtspCamara": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1",
+      "rtspAnalisis": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1"
+    }
+  ],
+  "_linea": "La linea se define en coordenadas 0-1. El cruce se mide por los PIES de la persona (borde inferior de la caja), que es el punto que de verdad cruza un umbral. margen = suelo de la banda muerta, fraccion del lado menor del frame. porCaja = la banda real, fraccion del ancho de la caja (0.35 por defecto): sin ella, alguien parado sobre la linea genera cientos de cruces falsos (medido: 149 en 30 s). confirmar = cuantos frames seguidos hay que ver a la pista al otro lado antes de contar (2 por defecto). Esto ultimo es lo que mata el cruce falso por temblor de ancho de caja: el detector devuelve a veces una tira estrecha y el centro salta 106 px, mas que la banda. Medido: 4 cruces falsos en 1 s sin confirmar, 0 con confirmar=2. Cuesta 0,4 s de retraso a 5 fps.",
+  "deteccion": {
+    "tam": "1280x736"
+  },
+  "_ejemplo": "Copia este archivo como servicio.config.json y cambia la dirección RTSP de la cámara. medios.clave debe coincidir con la del usuario backend de mediamtx.yml."
+}
