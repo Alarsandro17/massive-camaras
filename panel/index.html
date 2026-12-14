@@ -128,6 +128,15 @@
     font-weight: 600; border-color: color-mix(in srgb, var(--serie-1) 45%, transparent);
     background: color-mix(in srgb, var(--serie-1) 12%, transparent);
   }
+  /* Todas las personas: cuadrícula de caras con filtro por número. */
+  .todas-barra { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .todas-barra input { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); color: var(--tinta); width: 240px; }
+  .todas-rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+  .todas-rejilla button { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: 10px; border: 1px solid var(--borde); text-align: center; }
+  .todas-rejilla button:hover, .todas-rejilla button:focus-visible { border-color: var(--serie-1); }
+  .todas-rejilla img, .todas-rejilla .sin-cara { width: 84px; height: 84px; border-radius: 8px; object-fit: cover; background: color-mix(in srgb, var(--tinta) 8%, transparent); }
+  .todas-rejilla b { font-size: 15px; }
+  .todas-rejilla small { font-size: 11.5px; color: var(--tinta-3); line-height: 1.25; }
   .ident { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--borde); }
   .ident:first-child { border-top: 0; }
   .ident .foto {
@@ -604,6 +613,7 @@
       </div>
       <div class="filtros-ident">
         <button data-filtro="visitantes" class="activo">Visitantes</button>
+        <button data-filtro="todas">Todas las personas</button>
         <button data-filtro="coincidencias">Confirmar coincidencias <span id="coincCuenta" class="etq pendiente" hidden></span></button>
         <button data-filtro="">Historial</button>
       </div>
@@ -1536,6 +1546,7 @@ async function cargarIdentificaciones(op = {}) {
   const gen = ++identGen, filtro = identFiltro;
   const vigente = () => gen === identGen && identFiltro === filtro;
   if (filtro === 'visitantes') return cargarVisitantes(lista, { ...op, vigente });
+  if (filtro === 'todas') return cargarTodas(lista, { ...op, vigente });
   try {
     const q = filtro ? `?estado=${filtro}&n=60` : '?n=60';
     const r = await fetch(`${APARATO_BASE}/api/v1/identificaciones${q}`, { cache: 'no-store' });
@@ -1602,6 +1613,8 @@ async function cargarIdentificaciones(op = {}) {
 let visitantesLista = [];
 // Se muestran de 10 en 10 para no hacer una lista eterna.
 let visMostrar = 10;
+// Visitante abierto desde «Todas las personas»: la lista muestra solo a ese.
+let visSolo = null;
 let visFirma = '';
 /**
  * @param {object} op
@@ -1615,6 +1628,7 @@ async function cargarVisitantes(lista, { forzar = false, vigente = () => true } 
     if (!vigente()) return;
     if (!d.activo) { lista.innerHTML = '<div class="vacio">Visitantes desactivados.</div>'; return; }
     visitantesLista = d.visitantes || [];
+    if (visSolo && !visitantesLista.some(v => v.id === visSolo)) visSolo = null;
     if (!visitantesLista.length) {
       lista.innerHTML = '<div class="vacio">Todavía no se ha visto a nadie de cara. Cada persona nueva que se vea de frente aparecerá aquí con un número.</div>';
       return;
@@ -1623,13 +1637,16 @@ async function cargarVisitantes(lista, { forzar = false, vigente = () => true } 
     // «Más», los clips o la pregunta que la persona tenía abiertos, y recargaba
     // todas las fotos. Ahora solo se rehace si cambió algo de lo que se ve, y
     // nunca bajo el dedo de quien está decidiendo.
-    const firma = JSON.stringify([visMostrar, visitantesLista.length,
-      visitantesLista.slice(0, visMostrar).map(v => [v.id, v.alias, v.etiqueta, v.cara, v.cuerpo, v.veces, v.ultima])]);
+    const vista = visSolo ? visitantesLista.filter(v => v.id === visSolo) : visitantesLista.slice(0, visMostrar);
+    const firma = JSON.stringify([visSolo, visMostrar, visitantesLista.length,
+      vista.map(v => [v.id, v.alias, v.etiqueta, v.cara, v.cuerpo, v.veces, v.ultima])]);
     const yaPintada = !!lista.querySelector('[data-lista-vis]');
     if (!forzar && yaPintada && (firma === visFirma || lista.querySelector('details[open], .apar, .pregunta'))) return;
     visFirma = firma;
-    lista.innerHTML = `<small data-lista-vis style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Las caras dudosas se confirman en «Confirmar coincidencias».</small>` +
-      visitantesLista.slice(0, visMostrar).map(v => `
+    lista.innerHTML = (visSolo
+        ? `<div data-lista-vis style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><button data-volver>← Todas las personas</button><button data-ver-lista>Ver la lista completa</button></div>`
+        : `<small data-lista-vis style="display:block;margin-bottom:6px;color:var(--tinta-3)">Cada persona nueva recibe un número. Las caras dudosas se confirman en «Confirmar coincidencias».</small>`) +
+      vista.map(v => `
       <div class="ident" data-vis="${esc(v.id)}">
         ${imgRostro(v.cara)}
         ${v.cuerpo ? imgCuerpo(v.cuerpo) : ''}
@@ -1651,9 +1668,11 @@ async function cargarVisitantes(lista, { forzar = false, vigente = () => true } 
           </div>
         </div>
       </div>`).join('') +
-      (visitantesLista.length > visMostrar
+      (visSolo ? '' : visitantesLista.length > visMostrar
         ? `<div style="text-align:center;padding:12px 0;border-top:1px solid var(--borde)"><button data-mas>Mostrar ${Math.min(10, visitantesLista.length - visMostrar)} más</button> <small style="color:var(--tinta-3);margin-left:8px">${visMostrar} de ${visitantesLista.length}</small></div>`
         : visMostrar > 10 ? `<div style="text-align:center;padding:12px 0"><button data-menos>Mostrar menos</button></div>` : '');
+    lista.querySelector('[data-volver]')?.addEventListener('click', () => { visSolo = null; elegirPestana('todas'); });
+    lista.querySelector('[data-ver-lista]')?.addEventListener('click', () => { visSolo = null; cargarIdentificaciones({ forzar: true }); });
     lista.querySelector('[data-mas]')?.addEventListener('click', () => { visMostrar += 10; cargarIdentificaciones({ forzar: true }); });
     lista.querySelector('[data-menos]')?.addEventListener('click', () => { visMostrar = 10; cargarIdentificaciones({ forzar: true }); lista.scrollIntoView({ block: 'start' }); });
     lista.querySelectorAll('[data-vis]').forEach(fila => {
@@ -1665,6 +1684,68 @@ async function cargarVisitantes(lista, { forzar = false, vigente = () => true } 
       fila.querySelector('[data-apar]').addEventListener('click', () => verApariciones(id, fila));
     });
   } catch { if (vigente()) { visFirma = ''; lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; } }
+}
+
+/*
+ * Todas las personas: todas las caras de un vistazo y un filtro por número.
+ * Acepta «41», «10-20» o «3, 7, 41» (se pueden mezclar). Tocar una cara la
+ * abre en «Visitantes» con sus clips, notas y demás opciones.
+ */
+let todasFiltro = '';
+function filtroNumeros(texto) {
+  const partes = texto.split(/[,;\s]+/).filter(Boolean);
+  if (!partes.length) return null;
+  const rangos = [];
+  for (const p of partes) {
+    const m = p.match(/^#?v?(\d+)(?:-#?v?(\d+))?$/i);
+    if (!m) return undefined;                     // algo que no es un número
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    rangos.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  return n => rangos.some(([a, b]) => n >= a && n <= b);
+}
+async function cargarTodas(lista, { vigente = () => true } = {}) {
+  try {
+    const d = await (await fetch(`${APARATO_BASE}/api/v1/visitantes?n=300`, { cache: 'no-store' })).json();
+    if (!vigente()) return;
+    if (!d.activo) { lista.innerHTML = '<div class="vacio">Visitantes desactivados.</div>'; return; }
+    visitantesLista = d.visitantes || [];
+    // El buscador se crea una vez: el refresco de cada 15 s no le quita el foco.
+    if (!lista.querySelector('#todasFiltro')) {
+      lista.innerHTML = `<div class="todas-barra">
+          <input id="todasFiltro" type="search" placeholder="Número: 41, 10-20 o 3, 7, 41" aria-label="Filtrar por número" value="${esc(todasFiltro)}">
+          <small id="todasCuenta" style="color:var(--tinta-3)"></small>
+        </div><div class="todas-rejilla" id="todasRejilla"></div>`;
+      const inp = lista.querySelector('#todasFiltro');
+      inp.addEventListener('input', () => { todasFiltro = inp.value; pintarTodas(); });
+    }
+    pintarTodas();
+  } catch { if (vigente()) lista.innerHTML = '<div class="vacio">Sin conexión con el aparato.</div>'; }
+}
+let todasFirma = '';
+function pintarTodas() {
+  const rej = $('#todasRejilla'), cuenta = $('#todasCuenta');
+  if (!rej) return;
+  const f = filtroNumeros(todasFiltro);
+  if (f === undefined) { rej.innerHTML = ''; todasFirma = ''; cuenta.textContent = 'Escribe solo números: 41, 10-20 o 3, 7, 41'; return; }
+  const vs = [...visitantesLista].sort((a, b) => a.numero - b.numero).filter(v => !f || f(v.numero));
+  cuenta.textContent = f ? `${vs.length} de ${visitantesLista.length} personas` : `${visitantesLista.length} personas`;
+  // Sin cambios, no se repintan las fotos.
+  const firma = JSON.stringify(vs.map(v => [v.id, v.cara, v.etiqueta, v.veces, v.ultima]));
+  if (firma === todasFirma && rej.childElementCount) return;
+  todasFirma = firma;
+  rej.innerHTML = vs.length ? vs.map(v => `
+    <button data-abrir="${esc(v.id)}" title="${esc(v.etiqueta ? `${v.alias} · ${v.etiqueta}` : v.alias)}">
+      ${v.cara ? `<img loading="lazy" alt="" src="${urlCara(v.cara)}" onerror="this.style.visibility='hidden'">` : '<div class="sin-cara"></div>'}
+      <b>#${v.numero}</b>
+      ${v.etiqueta ? `<small>${esc(v.etiqueta)}</small>` : ''}
+      <small>${v.veces > 1 ? `${v.veces} veces` : '1 vez'} · ${cuando(v.ultima || v.primera)}</small>
+    </button>`).join('')
+    : '<div class="vacio" style="grid-column:1/-1">Nadie con ese número.</div>';
+  rej.querySelectorAll('[data-abrir]').forEach(b => b.addEventListener('click', () => {
+    visSolo = b.dataset.abrir; elegirPestana('visitantes');
+    $('#tarjetaIdent').scrollIntoView({ block: 'start' });
+  }));
 }
 
 /** «hoy 11:51», «ayer 18:02», «2 dic 13:44». */
@@ -2046,13 +2127,15 @@ async function revisarParecidos(id, fila) {
       <div class="cand" data-c="${esc(c.id)}">
         ${imgRostro(c.cara)}
         <div class="quien"><b>${esc(c.alias)}</b>${c.etiqueta ? ` · ${esc(c.etiqueta)}` : ''}<br>${parecidoTxt(c.similitud)} · vino ${c.veces} ${c.veces === 1 ? 'vez' : 'veces'}</div>
-        <div class="acc"><button data-si class="principal" style="width:auto">Es la misma</button><button data-no>No</button></div>
+        <div class="acc"><button data-video>▶ Ver en video</button><button data-si class="principal" style="width:auto">Es la misma</button><button data-no>No</button></div>
       </div>`).join('') : '<div class="quien">No hay nadie que se le parezca.</div>') +
     '<div class="acc"><button data-cerrar>Cerrar</button></div>';
   caja.querySelector('[data-cerrar]').addEventListener('click', () => caja.remove());
   caja.querySelectorAll('[data-c]').forEach(el => {
     el.querySelector('[data-si]').addEventListener('click', () => unirConfirmado(id, el.dataset.c));
     el.querySelector('[data-no]').addEventListener('click', () => descartarParecido(id, el.dataset.c, el));
+    // Los dos lado a lado en sus clips; el Sí/No del vídeo responde aquí.
+    el.querySelector('[data-video]').addEventListener('click', () => compararEnVideo(id, el.dataset.c, el));
   });
 }
 
@@ -2166,6 +2249,9 @@ function moverCursor() {
   const v = $('#grabVideo');
   if (grab.t0 == null) { c.classList.add('oculto'); return; }
   const t = grab.t0 + (v.currentTime || 0) * 1000;
+  // Clip de un visitante: se para donde termina su aparición (más un margen),
+  // no al final del trozo de 5 min. Darle a ▶ otra vez sigue viendo.
+  if (grab.hasta && t >= grab.hasta && !v.paused) { grab.hasta = null; v.pause(); }
   c.style.left = pctT(t) + '%';
   c.classList.remove('oculto');
   $('#grabHora').textContent = new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -2174,6 +2260,7 @@ function moverCursor() {
 
 /** Reproduce desde el instante t (ms). Si cae en un hueco sin grabación, va al siguiente trozo grabado. */
 function reproducirEn(t) {
+  grab.hasta = null;   // ir a otro momento a mano anula la parada del clip
   let ini = t;
   if (grab.rec.length && !grab.rec.some(r => t >= r.ini && t < r.fin)) {
     // Un hueco corto (un reinicio) se salta; uno largo NO: saltar a otra hora
@@ -2348,14 +2435,14 @@ async function verApariciones(id, fila) {
     caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
       const x = ap[+b.dataset.k];
       caja.querySelectorAll('[data-k]').forEach(o => o.classList.toggle('principal', o === b));
-      verEnGrabacion(x.camara, Date.parse(x.ini) - 3000);
+      verEnGrabacion(x.camara, Date.parse(x.ini) - 8000, Date.parse(x.fin) + 2000);   // la cara se reconoce unos segundos después de que la persona entra
     }));
     if ($('#grabCam').value === (ap[0]?.camara)) pintarLinea();
   } catch { caja.innerHTML = '<small>Sin conexión con el aparato.</small>'; }
 }
 
 /** Abre la grabación de `camara` en el instante `t` (ms), con zoom de 10 min alrededor. */
-async function verEnGrabacion(camara, t) {
+async function verEnGrabacion(camara, t, hasta = null) {
   const sel = $('#grabCam');
   if (camara && sel.value !== camara) { sel.value = camara; grab.vI = grab.vF = null; }
   await cargarGrabacion();
@@ -2365,6 +2452,7 @@ async function verEnGrabacion(camara, t) {
   if (camara && grab.cam !== camara) { $('#grabHora').textContent = 'No hay grabación de esa cámara (se quitó o aún no ha grabado).'; return; }
   ventana(600, t);
   reproducirEn(t);
+  grab.hasta = hasta;
 }
 
 cargarGrabacion();
@@ -2393,11 +2481,16 @@ async function resolverIdent(id, accion, persona = null) {
 }
 
 
-document.querySelectorAll('.filtros-ident button').forEach(b => b.addEventListener('click', () => {
-  identFiltro = b.dataset.filtro;
+function elegirPestana(filtro) {
+  identFiltro = filtro;
   coincManual = false;
-  document.querySelectorAll('.filtros-ident button').forEach(x => x.classList.toggle('activo', x === b));
+  document.querySelectorAll('.filtros-ident button').forEach(x => x.classList.toggle('activo', x.dataset.filtro === filtro));
+  $('#listaIdent').innerHTML = '<div class="vacio">—</div>';
   cargarIdentificaciones({ forzar: true });
+}
+document.querySelectorAll('.filtros-ident button').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.filtro === 'visitantes') visSolo = null;
+  elegirPestana(b.dataset.filtro);
 }));
 // Las dudas llegan en cualquier momento: se mira cada 15 s, además de tras cada cruce.
 cargarIdentificaciones();

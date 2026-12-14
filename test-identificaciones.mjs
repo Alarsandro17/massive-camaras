@@ -128,13 +128,18 @@ console.log('\nVisitantes: personas sin nombre');
   ok(v1b.tomas === 2, 'una toma distinta (0,6) se añade: ayuda a reconocerla mejor');
   vis.visto('v1', parecida(cara, 0.95, 6), 0.95);
   ok(vis.obtener('v1').huellas.length === 2, 'una casi idéntica (0,95) no se añade: no aporta');
+  const dudosa = vis.visto('v1', parecida(cara, 0.6, 9), 0.6, { captura: 'escena.jpg', clip: 'c.mp4', aprender: false,
+    ts: new Date(Date.now() + 30 * 60000).toISOString() });
+  ok(dudosa.veces === 3 && dudosa.captura === 'b.jpg' && !dudosa.clip,
+     'una coincidencia dudosa cuenta la visita, pero no cambia la foto ni el clip de la ficha', `${dudosa.captura}`);
 
   ok(vis.buscar(huella(77), 0.363) === null, 'una cara distinta no se confunde con Visitante 1');
   const v2 = vis.nuevo(huella(77));
   ok(v2.alias === 'Visitante 2', 'la siguiente persona nueva es Visitante 2');
 
   const re = new Visitantes(path.join(dir, 'vis.json'));
-  ok(re.tamano === 2 && re.obtener('v1').veces === 2 && re.buscar(otraVez, 0.363)?.visitante.id === 'v1', 'sobrevive a un reinicio y sigue reconociendo');
+  ok(re.tamano === 2 && re.obtener('v1').veces === 3 && re.obtener('v1').captura === 'b.jpg' &&
+     re.buscar(otraVez, 0.363)?.visitante.id === 'v1', 'sobrevive a un reinicio y sigue reconociendo');
   ok(re.nuevo(huella(90)).alias === 'Visitante 3', 'la numeración continúa tras reiniciar (no reutiliza números)');
 
   // Guardar el rostro: las huellas pasan al registro y la persona se reconoce por su nombre.
@@ -163,6 +168,34 @@ console.log('\nVisitantes: personas sin nombre');
   ok(quitadas === 3 && hc.listar({ estado: "visitante" }).length === 2, "compactar deja una entrada por visita", `quitadas=${quitadas}`);
   ok(hc.listar({ estado: "reconocida" }).length === 1, "compactar no toca lo que no es de visitantes");
   ok(hc.ultimaDe("v1")?.ts === new Date(t0 + 22 * 60000).toISOString(), "ultimaDe da la más reciente");
+}
+
+console.log('\nReaparece: misma ropa, mismo sitio, segundos después');
+{
+  const vr = new Visitantes(path.join(dir, 'reap.json'));
+  const roja = { sup: [0.9, 0.1, 0, 0], inf: [0, 0, 1, 0] }, azul = { sup: [0, 0, 0.1, 0.9], inf: [1, 0, 0, 0] };
+  const ts = new Date().toISOString();
+  const a = vr.nuevo(huella(500), { ts, ropa: roja, caraTam: 80 });
+  const b = vr.nuevo(huella(501), { ts, ropa: azul, caraTam: 80 });
+  const dia = new Date().toLocaleDateString('sv-SE');
+  // Cara de perfil (no se parece) pero misma ropa: es a.
+  let r = vr.reaparecido([{ id: a.id }, { id: b.id }], roja, dia, huella(502), false);
+  ok(r?.visitante.id === a.id, 'cara floja + misma ropa → el que se fue', `ropa=${r?.ropa}`);
+  // Otra ropa: no es nadie.
+  ok(!vr.reaparecido([{ id: a.id }], azul, dia, huella(502), false), 'otra ropa → visitante nuevo');
+  // Dos caras buenas que no se parecen nada: manda la cara.
+  const opuesta = huella(500).map(x => -x);
+  ok(!vr.reaparecido([{ id: a.id }], roja, dia, opuesta, true), 'caras buenas opuestas → no se une aunque vista igual');
+  // Vistos a la vez: nunca se sugieren como repetidos.
+  const c = vr.nuevo(huella(503), { ts, ropa: roja, caraTam: 80 });
+  ok(vr.listar(10).find(x => x.id === c.id)?.repetido?.id === a.id, 'misma ropa y misma hora → se pregunta en el panel');
+  vr.juntos([a.id, c.id]);
+  ok(vr.separados(vr.obtener(a.id), vr.obtener(c.id)), 'vistos a la vez → separados');
+  ok(!vr.listar(10).find(x => x.id === c.id)?.repetido, 'separados → ya no se pregunta');
+  ok(!vr.buscar(huella(500), 0.5, c.id), 'separados → la corrección automática no los une');
+  // Al unir, «juntos» pasa al que queda.
+  vr.unir(c.id, b.id);
+  ok(vr.separados(vr.obtener(a.id), vr.obtener(b.id)), 'unir conserva quién estuvo junto a quién');
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

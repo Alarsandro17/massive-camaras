@@ -35,6 +35,7 @@ import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
 import { servidor as servidorRtmp, urlEntrada, hostValido, puertoValido } from './entrada-rtmp.mjs';
+import { leerTam, reducir } from './deteccion.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 // SERVICIO_CONFIG existe para poder probar con otra configuración (sin nube,
@@ -73,7 +74,7 @@ const identificaciones = cfgRostros.activo
 const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
 // Personas sin nombre: cada cara nueva recibe un número y se la reconoce si vuelve.
 const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
-  ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14 })
+  ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14, umbralRepetido: cfgRostros.umbralRepetido ?? 0.45 })
   : null;
 // Las fotos que una ficha o el historial siguen enseñando no se borran por
 // llegar al máximo (solo al caducar). Medido: 130-390 caras nuevas al día con
@@ -102,6 +103,16 @@ const cuerpos = cfgRostros.activo ? new Cuerpos({
 // normal) Y la misma ropa que llevaba hoy alguien ya visto.
 const REBAJA_ROPA = cfgRostros.rebajaRopa ?? 0.1;
 const ROPA_MISMA = cfgRostros.ropaMisma ?? 0.88;
+// Reaparece: la misma persona que el rastreador perdió hace como mucho estos
+// segundos, a esta distancia (fracción del ancho/alto de la imagen) de donde
+// se le vio por última vez. Sin esto salían dos visitantes de una persona.
+const SEG_REAPARECE = cfgRostros.segReaparece ?? 90;
+const DIST_REAPARECE = cfgRostros.distReaparece ?? 0.3;
+// Si vuelve MUY pronto (el rastreador lo perdió un momento), basta una ropa
+// parecida: el recorte arrastra fondo y gente de al lado y baja la nota
+// aunque sea la misma persona (154/155: 12 s, ropa 0.64).
+const SEG_REAPARECE_CORTO = cfgRostros.segReapareceCorto ?? 15;
+const ROPA_REAPARECE_CORTO = cfgRostros.ropaReapareceCorto ?? 0.6;
 // Mientras la persona sigue en cámara, cada cuánto se mira si hay una cara
 // mejor que la guardada.
 // Mientras la persona sigue en cámara se le siguen tomando caras: una cada
@@ -140,6 +151,13 @@ function promedio(hs) {
   return m;
 }
 const DEPURAR_CALIDAD = !!cfgRostros.depurarCalidad;
+// Ancho mínimo de la cara en px de una imagen de 1920 de ancho. Medido en la
+// cámara panda (10-dic-2026): a 4 m la cara mide 80–86 px. Más lejos no se
+// identifica: la cara es tan chica que provoca duplicados y mezclas.
+const ANCHO_REAL_MIN = cfgRostros.anchoRealMin ?? 80;
+// Diagnóstico: avisa si el proceso se queda bloqueado (la lupa se corta si
+// no lee su tubería en 10 s).
+if (DEPURAR_CALIDAD) { let t = Date.now(); setInterval(() => { const d = Date.now() - t - 500; t = Date.now(); if (d > 1500) log(`bucle bloqueado ${(d / 1000).toFixed(1)} s`); }, 500).unref(); }
 
 const registro = cfgRostros.activo
   ? new Registro(path.join(AQUI, cfgRostros.archivo || 'reconocimiento/personas.json'))
@@ -346,21 +364,34 @@ const etiquetas = JSON.parse(fs.readFileSync(path.join(AQUI, 'modelos/config.jso
 const ID_PERSONA = Number(Object.entries(etiquetas).find(([, v]) => v === 'person')[0]);
 
 /** RGB plano (HWC uint8) -> tensor CHW float32 normalizado a [0,1]. */
-const buf = new Float32Array(3 * LADO * LADO);
-function aTensor(rgb) {
-  const plano = LADO * LADO;
+const bufs = new Map();   // uno por tamaño de entrada
+function aTensor(rgb, w, h) {
+  let buf = bufs.get(`${w}x${h}`);
+  if (!buf) bufs.set(`${w}x${h}`, buf = new Float32Array(3 * w * h));
+  const plano = w * h;
   for (let i = 0; i < plano; i++) {
     const j = i * 3;
     buf[i] = rgb[j] / 255;
     buf[plano + i] = rgb[j + 1] / 255;
     buf[plano * 2 + i] = rgb[j + 2] / 255;
   }
-  return new ort.Tensor('float32', buf, [1, 3, LADO, LADO]);
+  return new ort.Tensor('float32', buf, [1, 3, h, w]);
 }
 
-async function detectar(rgb, ancho, alto, umbral) {
+/** Tamaño de entrada del detector (deteccion.tam; ver deteccion.mjs). */
+let avisoTam = false;
+function tamDeteccion() {
+  const t = cfg.deteccion?.tam, tam = leerTam(t);
+  if (t && !tam && !avisoTam) {
+    avisoTam = true;
+    log(`deteccion.tam "${t}" no vale (AxH, múltiplos de 32, de 320 a 1920): uso ${LADO}x${LADO}`);
+  }
+  return tam ?? { w: LADO, h: LADO };
+}
+
+async function detectar(rgb, ancho, alto, umbral, w = LADO, h = LADO) {
   const t0 = process.hrtime.bigint();
-  const out = await sesion.run({ pixel_values: aTensor(rgb) });
+  const out = await sesion.run({ pixel_values: aTensor(rgb, w, h) });
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
 
   const lg = out.logits.data, bx = out.pred_boxes.data;
@@ -425,7 +456,10 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
                 // la hay). Si se recortara al decidir, segundos después, la pista
                 // pudo pasar a otra persona: cara de una y cuerpo de otra.
                 cuerpo: recorteCuerpo(est, c, pista.caja, frame) };
-  if (m.lista.length < N_MUESTRAS && Date.now() - m.desde < MS_MUESTRAS) {
+  // Con 2 buenas ya se decide: quien sale del cuadro tras dos tomas buenas
+  // nunca daba la tercera y su pista moría sin decidir (medido 10-dic-2026).
+  const nBuenas = m.lista.filter(x => x.ok).length;
+  if (m.lista.length < N_MUESTRAS && nBuenas < 2 && Date.now() - m.desde < MS_MUESTRAS) {
     if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} toma ${m.lista.length}/${N_MUESTRAS}${q0.ok ? '' : ' (floja: ' + q0.motivos.join(', ') + ')'}`);
     return { tipo: 'espera', pronto: true };
   }
@@ -459,12 +493,51 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // desconocido llegó a dar 0,43 contra la de otro.
     const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
     hallado = visitantes.buscar(h, uVis);
+    // Y cada toma buena por separado: una de frente puede reconocerle aunque
+    // el promedio (con otra de lado) no llegue. Medido con ChokePoint (25
+    // personas que vuelven otro día): 23/25 → 25/25, sin confundir a nadie.
+    for (const x of buenas) {
+      const y = visitantes.buscar(x.h, uVis);
+      if (y && (!hallado || y.similitud > hallado.similitud)) hallado = y;
+    }
     // La cara sola no alcanza: ¿se parece algo a alguien visto HOY con la misma ropa?
     if (!hallado && ropa) {
       const pr = visitantes.buscarPorRopa(h, uVis - REBAJA_ROPA, ropa, diaLocal(), ROPA_MISMA);
       if (pr) {
         hallado = pr; porRopa = true;
         log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(pr.visitante)} por cara ${pr.similitud.toFixed(2)} + misma ropa hoy ${pr.ropa.toFixed(2)}`);
+      }
+    }
+    // ¿Es quien el rastreador acaba de perder? Misma cámara, se le dejó de
+    // ver hace poco, cerca de donde está ahora, con la misma ropa hoy y sin
+    // estar ahora en la imagen (dos a la vez son dos personas).
+    if (!hallado && ropa && est.vistosVis?.size) {
+      const ahora = Date.now(), anc = c.ancho || 640, alt = c.alto || 360;
+      const cx = (pista.caja.x + pista.caja.w / 2) / anc, cy = (pista.caja.y + pista.caja.h / 2) / alt;
+      const enEscena = new Set([...est.ident.values()].filter(x => x?.tipo === 'visitante').map(x => x.id));
+      const recientes = [...est.vistosVis.entries()]
+        .filter(([id, u]) => !enEscena.has(id) && ahora - u.t <= SEG_REAPARECE * 1000 &&
+                             Math.hypot(u.cx - cx, u.cy - cy) <= DIST_REAPARECE)
+        .map(([id, u]) => ({ id, t: u.t }));
+      let ra = recientes.length ? visitantes.reaparecido(recientes, ropa, diaLocal(), h, buenas.length > 0, ROPA_MISMA) : null;
+      if (!ra) {
+        const pronto = recientes.filter(x => ahora - x.t <= SEG_REAPARECE_CORTO * 1000);
+        if (pronto.length) ra = visitantes.reaparecido(pronto, ropa, diaLocal(), h, buenas.length > 0, ROPA_REAPARECE_CORTO);
+      }
+      if (ra) {
+        hallado = ra; porRopa = true;
+        log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(ra.visitante)}: reaparece en el mismo sitio con la misma ropa (${ra.ropa.toFixed(2)}, cara ${ra.similitud.toFixed(2)})`);
+      }
+    }
+    // Misma pista que ya era un visitante: sin otro candidato, sigue siéndolo.
+    const previo = est.previo?.get(pista.id);
+    if (previo) est.previo.delete(pista.id);
+    if (!hallado && previo) {
+      const v = visitantes.items.get(previo);
+      if (v) {
+        let sim = -1; for (const x of v.huellas) sim = Math.max(sim, coseno(h, x));
+        hallado = { visitante: v, similitud: +sim.toFixed(4) }; porRopa = true;
+        log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(v)}: la misma pista, sin otro candidato (cara ${sim.toFixed(2)})`);
       }
     }
     // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
@@ -577,6 +650,11 @@ async function mejorarToma(est, c, p, r, carasFrame) {
     log(`${c.id}: la pista #${p.id} ya no parece ${r.nombre} (${s.toFixed(2)}); se vuelve a identificar`);
     est.ident.delete(p.id);
     est.identidades.delete(p.id);
+    // Se recuerda quién era: si al volver a mirar la cara no apunta a OTRO
+    // conocido, sigue siendo el mismo (el rastreador no la perdió; solo
+    // cambió la cara, p. ej. la primera toma era de perfil). Antes nacía un
+    // visitante nuevo de la misma pista (160 → 161).
+    if (r.tipo === 'visitante') (est.previo ??= new Map()).set(p.id, r.id);
     return;
   }
   r.tomas.push(h);
@@ -708,12 +786,12 @@ async function caraDePista(est, c, p, carasFrame) {
     const info = recortar(alta.rgb, est.lupa.ancho, est.lupa.alto, zonaCabeza(p.caja, anc, alt), anc, alt, est.lbLupa);
     const enLupa = await rostros.detectar(est.lbLupa);
     const cara = enLupa.filter(f => { const cv = deLupa(f.caja, info);
-                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); })
+                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w) && esSuya(cv, p, est.pistasAhora); })
                        .sort((a, b) => b.caja.w - a.caja.w)[0];
     if (cara) { cara.paso = info.escala; return { cara, lb: est.lbLupa }; }
   }
   const cara = carasFrame.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
-                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
+                                      return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w) && esSuya(cv, p, est.pistasAhora); });
   return cara ? { cara, lb: est.lb } : null;
 }
 
@@ -728,6 +806,9 @@ function fusionarVisitantes(origen, destino) {
   const rot = Visitantes.rotulo(d);
   const n = identificaciones?.reasignar(origen, d.id, rot) ?? 0;
   actividad.renombrarVisitante(origen, d.id);
+  for (const e of camaras.values())
+    if (e.vistosVis?.has(origen)) { e.vistosVis.set(d.id, e.vistosVis.get(origen)); e.vistosVis.delete(origen); }
+  for (const e of camaras.values()) if (e.vistosVis?.has(origen)) { e.vistosVis.set(d.id, e.vistosVis.get(origen)); e.vistosVis.delete(origen); }
   for (const e of camaras.values())
     for (const [k, x] of e.ident)
       if (x.tipo === 'visitante' && (x.id === origen || x.id === d.id)) { x.id = d.id; x.nombre = rot; e.identidades.set(k, rot); }
@@ -745,6 +826,21 @@ function fusionarVisitantes(origen, destino) {
  * `cv` = caja de la cara en coordenadas del vídeo; `pts` = sus 5 puntos en
  * las coordenadas en que se detectó (solo se usa su orden, no su escala).
  */
+/**
+ * ¿Es la cara de `p` o la de alguien pegado a ella? Un niño delante de su
+ * madre: la caja del niño contiene también la cara de la madre, y esa cara
+ * acababa siendo «del niño» (Visitante 129 y 130: la misma mujer, dos números).
+ * La cara es de la pista cuya cabeza esperada (arriba al centro de su caja)
+ * queda más cerca, medido en anchos de caja.
+ */
+function esSuya(cv, p, pistas) {
+  if (!pistas?.length) return true;
+  const fx = cv.x + cv.w / 2, fy = cv.y + cv.h / 2;
+  const lejania = q => Math.hypot(fx - (q.caja.x + q.caja.w / 2), fy - (q.caja.y + q.caja.w * 0.35)) / Math.max(q.caja.w, 1);
+  const mia = lejania(p);
+  return !pistas.some(q => q.id !== p.id && centroDentro(cv, q.caja) && lejania(q) < mia * 0.8);
+}
+
 function caraPlausible(cv, persona, pts, ancho) {
   const cy = cv.y + cv.h / 2;
   // Arriba: el centro de la cara en el 40 % superior (la caja se corta a veces por arriba).
@@ -842,9 +938,14 @@ function arrancarCamara(c) {
   est.lupa?.iniciar();
   camaras.set(c.id, est);
 
+  const det = tamDeteccion();
+  const propio = det.w !== LADO || det.h !== LADO;
+  if (propio) log(`${c.id}: detección a ${det.w}x${det.h}`);
+
   const lanzar = () => {
     // ffmpeg decodifica y reescala a 640x640 (deformando aspecto, igual que
-    // hace el preprocesador de RT-DETR) y escupe RGB crudo por stdout.
+    // hace el preprocesador de RT-DETR) y escupe RGB crudo por stdout. Con
+    // deteccion.tam, al tamaño de entrada del detector (ver tamDeteccion).
     // Fuente: RTSP normalmente, o "webcam:<nombre>" para probar y para
     // enseñar el sistema funcionando sin instalar ninguna cámara.
     // -timeout (µs): si la conexión se queda colgada sin datos, ffmpeg sale
@@ -857,18 +958,18 @@ function arrancarCamara(c) {
       '-hide_banner', '-loglevel', 'warning',
       ...entrada,
       '-an',
-      '-vf', `fps=${c.fps || 5},scale=${LADO}:${LADO}`,
+      '-vf', `fps=${c.fps || 5},scale=${det.w}:${det.h}`,
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
     ]);
 
-    const tam = LADO * LADO * 3;
+    const tam = det.w * det.h * 3;
     let acc = Buffer.alloc(0);
     let ocupado = false, ultimo = 0;
 
     ff.stdout.on('data', async trozo => {
       acc = acc.length ? Buffer.concat([acc, trozo]) : trozo;
       while (acc.length >= tam) {
-        const frame = acc.subarray(0, tam);
+        const bruto = acc.subarray(0, tam);
         acc = acc.subarray(tam);
 
         // Si el modelo va más lento que el flujo, descartamos frames en vez
@@ -881,7 +982,9 @@ function arrancarCamara(c) {
           ultimo = ahora;
 
           est.tracker.alto = c.umbral ?? 0.5;
-          const { dets, ms } = await detectar(frame, c.ancho || 640, c.alto || 360, 0.2);
+          const { dets, ms } = await detectar(bruto, c.ancho || 640, c.alto || 360, 0.2, det.w, det.h);
+          // Lo demás (ropa, caras, clips, capturas) trabaja sobre 640x640.
+          const frame = propio ? reducir(bruto, det.w, det.h) : bruto;
 
           // Color de ropa de cada detección, para que el rastreador pueda
           // reconocer a quien vuelve tras una oclusión en vez de contarla
@@ -903,9 +1006,27 @@ function arrancarCamara(c) {
           // Firme = confianza suficiente Y no es un objeto quieto. Los objetos ni
           // se cuentan, ni disparan un clip, ni pueden dar un cruce.
           const firmes = pistas.filter(p => p.score >= (c.umbral ?? 0.5) && !p.objeto);
+          est.pistasAhora = firmes;
           actividad.observar(c.id, firmes.length);
-          actividad.observarVisitantes(c.id, new Set(firmes.map(p => est.ident.get(p.id))
-            .filter(r => r?.tipo === 'visitante').map(r => r.id)));
+          const visEnImagen = new Set(firmes.map(p => est.ident.get(p.id))
+            .filter(r => r?.tipo === 'visitante').map(r => r.id));
+          actividad.observarVisitantes(c.id, visEnImagen);
+          // Dónde y cuándo se vio por última vez a cada visitante (para
+          // reconocer al que reaparece) y quiénes coinciden a la vez.
+          if (visitantes) {
+            est.vistosVis ??= new Map();
+            const t = Date.now(), anc = c.ancho || 640, alt = c.alto || 360;
+            for (const p of firmes) {
+              const r = est.ident.get(p.id);
+              if (r?.tipo === 'visitante')
+                est.vistosVis.set(r.id, { t, cx: (p.caja.x + p.caja.w / 2) / anc, cy: (p.caja.y + p.caja.h / 2) / alt });
+            }
+            for (const [id, u] of est.vistosVis) if (t - u.t > SEG_REAPARECE * 1000) est.vistosVis.delete(id);
+            if (visEnImagen.size > 1) {
+              const k = [...visEnImagen].sort().join(',');
+              if (k !== est.juntosClave) { est.juntosClave = k; visitantes.juntos([...visEnImagen]); }
+            }
+          }
           const cruces = est.linea.revisar(pistas.filter(p => !p.objeto), c.ancho || 640, c.alto || 360);
 
           if (est.fallos) {
@@ -976,9 +1097,12 @@ function arrancarCamara(c) {
                                         zonaCabeza(p.caja, anc, alt), anc, alt, est.lbLupa);
                   const enLupa = await rostros.detectar(est.lbLupa);
                   const caraL = enLupa.filter(f => { const cv = deLupa(f.caja, info);
-                                        return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); })
+                                        return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w) && esSuya(cv, p, est.pistasAhora); })
                                       .sort((a, b) => b.caja.w - a.caja.w)[0];
-                  if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px' : 'sin cara'}`);
+                  const realL = caraL ? caraL.caja.w / info.escala : 0;   // px reales en la señal alta
+                  if (DEPURAR_CALIDAD) log(`${c.id}: lupa #${p.id} ×${info.aumento.toFixed(1)} → ${caraL ? Math.round(caraL.caja.w) + ' px (' + Math.round(realL) + ' reales)' : 'sin cara'}`);
+                  // Más lejos que distanciaMax: no se identifica (cara chica = errores).
+                  if (caraL && realL < ANCHO_REAL_MIN * est.lupa.ancho / 1920) continue;
                   if (caraL) {
                     caraL.paso = info.escala;   // para medir la nitidez a la resolución real
                     const r = await identificarPista(est, c, p, caraL, frame, pistas, est.lbLupa);
@@ -987,8 +1111,9 @@ function arrancarCamara(c) {
                   }
                 }
                 const cara = caras.find(f => { const cv = deLetterbox(f.caja, est.lbInfo);
-                                  return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w); });
+                                  return f.caja.w >= CARA_MIN && centroDentro(cv, p.caja) && caraPlausible(cv, p.caja, f.puntos, f.caja.w) && esSuya(cv, p, est.pistasAhora); });
                 if (!cara) continue;
+                if (cara.caja.w * 1920 / (c.ancho || 640) < ANCHO_REAL_MIN) continue;
                 const r = await identificarPista(est, c, p, cara, frame, pistas);
                 if (!r || r.tipo === 'espera') est.ident.set(p.id, { tipo: 'espera', hasta: Date.now() + (r?.pronto ? 0 : MS_REINTENTO) });
               }
@@ -1002,6 +1127,7 @@ function arrancarCamara(c) {
           if (est.ident.size || est.muestras.size) {
             const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
             for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
+            if (est.previo) for (const k of est.previo.keys()) if (!vivas.has(k)) est.previo.delete(k);
             for (const k of est.muestras.keys()) if (!vivas.has(k)) est.muestras.delete(k);
           }
 

@@ -1,3 +1,7 @@
+# Cola por lector: con 512 (por defecto) la lupa, que lee a ráfagas, se quedaba atrás
+# ("reader is too slow") y su señal se cortaba cada ~2 min (medido 10-dic-2026).
+writeQueueSize: 4096
+
 ###############################################################################
 # MediaMTX · servidor de transmisión
 #

@@ -11,73 +11,85 @@
 // Si la señal alta no llega (cámara sin stream1, caída, o fotograma viejo),
 // el servicio sigue como antes, con el letterbox de la baja.
 
-import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 
 export const LADO = 640;
 
+// La tubería de ffmpeg se lee en un HILO PROPIO. En el hilo principal, con
+// el reconocimiento ocupándolo, los datos de la tubería se recogían tarde:
+// ffmpeg se quedaba esperando (0 % de CPU, medido 10-dic-2026), MediaMTX lo
+// desconectaba a los 10 s («write ... i/o timeout») y la lupa se cortaba cada
+// 1-2 min. El hilo copia cada fotograma a memoria compartida (dos búferes
+// alternos) y publica cuál es el último y cuándo llegó.
+const HILO = `
+const { workerData: w, parentPort } = require('node:worker_threads');
+const { spawn } = require('node:child_process');
+const tam = w.ancho * w.alto * 3;
+const bufs = [new Uint8Array(w.sab0), new Uint8Array(w.sab1)];
+const est = new Float64Array(w.sabEst);          // [0] cuál, [1] ts (0 = ninguno)
+let ff = null, parando = false, fallos = 0;
+function iniciar() {
+  if (ff || parando) return;
+  ff = spawn(w.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-rtsp_transport', 'tcp', '-timeout', '10000000',
+    '-i', w.url, '-an', '-vf', \`fps=\${w.fps},scale=\${w.ancho}:\${w.alto}\`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  let cual = 0, lleno = 0, err = '';
+  ff.stdout.on('data', t => {
+    let o = 0;
+    while (o < t.length) {
+      const n = Math.min(tam - lleno, t.length - o);
+      bufs[cual].set(t.subarray(o, o + n), lleno); lleno += n; o += n;
+      if (lleno === tam) {
+        if (fallos) { parentPort.postMessage({ vuelta: fallos }); fallos = 0; }
+        est[0] = cual; est[1] = Date.now(); cual ^= 1; lleno = 0;
+      }
+    }
+  });
+  ff.stderr.on('data', d => { err = (err + d).slice(-300); });
+  ff.on('error', e => { err = e.message; });
+  ff.on('close', code => {
+    ff = null; est[1] = 0;
+    if (parando) return;
+    fallos++;
+    parentPort.postMessage({ corte: fallos, code, err: err.trim().split('\\n').pop().slice(0, 100) }); err = '';
+    setTimeout(iniciar, 15000);
+  });
+}
+parentPort.on('message', m => { if (m === 'parar') { parando = true; ff?.kill('SIGKILL'); process.exit(0); } });
+iniciar();
+`;
+
 export class Lupa {
-  /**
-   * @param {object} op
-   * @param {string} op.ffmpeg   ruta a ffmpeg
-   * @param {string} op.url      RTSP de la señal alta (con credenciales)
-   * @param {number} op.ancho    ancho al que se decodifica (alto por proporción)
-   * @param {number} op.alto
-   * @param {number} [op.fps]    fotogramas por segundo que se guardan
-   * @param {Function} [op.log]
-   */
   constructor({ ffmpeg, url, ancho = 1920, alto = 1080, fps = 3, log = () => {} }) {
     Object.assign(this, { ffmpeg, url, ancho, alto, fps, log });
-    this.ultimo = null;          // { rgb, ts }
     this.parando = false;
-    this.ff = null;
+    this.hilo = null;
   }
 
   iniciar() {
-    if (this.ff || this.parando) return;
+    if (this.hilo || this.parando) return;
     const tam = this.ancho * this.alto * 3;
-    const ff = this.ff = spawn(this.ffmpeg, [
-      '-hide_banner', '-loglevel', 'error',
-      '-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', this.url,
-      '-an', '-vf', `fps=${this.fps},scale=${this.ancho}:${this.alto}`,
-      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
-    ]);
-    // Dos búferes que se alternan: el que se lee nunca es el que se escribe.
-    const bufs = [Buffer.alloc(tam), Buffer.alloc(tam)];
-    let cual = 0, lleno = 0;
-    ff.stdout.on('data', trozo => {
-      let o = 0;
-      while (o < trozo.length) {
-        const n = Math.min(tam - lleno, trozo.length - o);
-        trozo.copy(bufs[cual], lleno, o, o + n);
-        lleno += n; o += n;
-        if (lleno === tam) {
-          if (this.fallos) { this.log(`lupa: señal alta de vuelta tras ${this.fallos} intento(s)`); this.fallos = 0; }
-          this.ultimo = { rgb: bufs[cual], ts: Date.now() };
-          cual ^= 1; lleno = 0;
-        }
-      }
+    const sab0 = new SharedArrayBuffer(tam), sab1 = new SharedArrayBuffer(tam), sabEst = new SharedArrayBuffer(16);
+    this.bufs = [Buffer.from(sab0), Buffer.from(sab1)];
+    this.est = new Float64Array(sabEst);
+    const h = this.hilo = new Worker(HILO, { eval: true, workerData: {
+      ffmpeg: this.ffmpeg, url: this.url, ancho: this.ancho, alto: this.alto, fps: this.fps, sab0, sab1, sabEst } });
+    h.on('message', m => {
+      if (m.vuelta) this.log(`lupa: señal alta de vuelta tras ${m.vuelta} intento(s)`);
+      // Con la cámara apagada se repetiría cada 15 s: el primero y cada 40.
+      if (m.corte && (m.corte === 1 || m.corte % 40 === 0))
+        this.log(`lupa: señal alta cortada (${m.code})${m.err ? ': ' + m.err : ''}; reintento cada 15 s (intento ${m.corte})`);
     });
-    let err = '';
-    ff.stderr.on('data', d => { err = (err + d).slice(-300); });
-    ff.on('error', e => { err = e.message; });   // sin esto, un fallo al lanzar tumbaba el proceso
-    ff.on('close', code => {
-      this.ff = null; this.ultimo = null;
-      if (this.parando) return;
-      // Con la cámara apagada esto se repetía cada 15 s toda la noche: se
-      // avisa del primer corte y luego cada 40 intentos (~10 min).
-      this.fallos = (this.fallos || 0) + 1;
-      if (this.fallos === 1 || this.fallos % 40 === 0)
-        this.log(`lupa: señal alta cortada (${code})${err ? ': ' + err.trim().split('\n').pop().slice(0, 100) : ''}; reintento cada 15 s (intento ${this.fallos})`);
-      err = '';
-      setTimeout(() => this.iniciar(), 15000);
-    });
+    h.on('error', e => this.log('lupa: el hilo falló:', e.message));
+    h.on('exit', () => { this.hilo = null; if (!this.parando) setTimeout(() => this.iniciar(), 15000); });
   }
 
-  detener() { this.parando = true; this.ff?.kill('SIGKILL'); this.ff = null; this.ultimo = null; }
+  detener() { this.parando = true; this.hilo?.postMessage('parar'); this.hilo = null; }
 
   /** El último fotograma alto, si es reciente. */
   fresco(maxMs = 1500) {
-    return this.ultimo && Date.now() - this.ultimo.ts <= maxMs ? this.ultimo : null;
+    if (!this.est) return null;
+    const ts = this.est[1];
+    return ts && Date.now() - ts <= maxMs ? { rgb: this.bufs[this.est[0]], ts } : null;
   }
 }
 

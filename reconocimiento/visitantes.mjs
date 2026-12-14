@@ -35,15 +35,17 @@ export class Visitantes {
    */
   static REBAJA_MAX = 0.06;
   // Desde aquí dos ropas se consideran «la misma» (0-1, Bhattacharyya).
+  /** Cara en zona de duda: se sugiere solo con su mejor candidato. */
+  static CARA_DUDA = 0.55;
   static ROPA_MISMA = 0.88;
 
-  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300 } = {}) {
+  constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300, umbralRepetido = 0.45 } = {}) {
     // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
     // Sin esto, cada vez que el rastreador perdía a la persona un instante (al
     // agacharse, contra un fondo oscuro) sumaba una visita: medido, 23 en un rato.
     this.segVisita = segVisita;
     // Desde aquí se avisa en el panel «¿repetido?» (pares que conviene revisar).
-    this.umbralRepetido = 0.45;
+    this.umbralRepetido = umbralRepetido;
     this.archivo = archivo;
     this.dias = dias;
     this.maximo = maximo;
@@ -92,7 +94,8 @@ export class Visitantes {
   /** El visitante más parecido si supera SU umbral, o null. */
   buscar(huella, umbral, excluir = null) {
     let mejor = null;
-    const no = excluir ? new Set([excluir, ...(this.items.get(excluir)?.distintos || [])]) : null;
+    const ex = excluir ? this.items.get(excluir) : null;
+    const no = excluir ? new Set([excluir, ...(ex?.distintos || []), ...(ex?.juntos || [])]) : null;
     for (const v of this.items.values()) {
       if (no?.has(v.id)) continue;
       let s = -1;
@@ -196,13 +199,15 @@ export class Visitantes {
     if (Date.parse(ahora) - Date.parse(v.ultima) > this.segVisita * 1000) v.veces++;
     v.ultima = ahora;
     if (meta.camara) v.camara = meta.camara;
-    if (meta.captura) v.captura = meta.captura;
-    if (meta.clip) v.clip = meta.clip;
     // La cara más grande vista es la que mejor se reconoce a simple vista.
     // Una coincidencia dudosa cuenta la visita pero NO se aprende: si fuera
     // otra persona, su cara y su huella contaminarían la ficha y atraerían
-    // más errores.
+    // más errores. Tampoco cambia la foto ni el clip de la ficha: pasó con el
+    // Visitante 41, que acabó enseñando la escena de una cara borrosa
+    // emparejada con él (la foto de esa visita sigue en el historial).
     if (meta.aprender === false) { this._guardar(); return publico(v); }
+    if (meta.captura) v.captura = meta.captura;
+    if (meta.clip) v.clip = meta.clip;
     this._anotarRopa(v, meta);
     if (meta.cara && (meta.caraTam ?? 0) >= (v.caraTam ?? 0) * 0.9) { v.cara = meta.cara; v.caraTam = meta.caraTam ?? 0; }
     // Se guarda la huella nueva solo si aporta: si es casi igual a una que ya
@@ -293,6 +298,9 @@ export class Visitantes {
     if (!d.etiqueta && o.etiqueta) d.etiqueta = o.etiqueta;
     if (o.ropa) d.ropa = [...(d.ropa || []), ...o.ropa].slice(-8);
     if (o.cuerpo && (!d.cuerpo || Date.parse(o.ultima) > Date.parse(d.ultima))) { d.cuerpo = o.cuerpo; d.cuerpoDia = o.cuerpoDia; }
+    if (o.juntos) d.juntos = [...new Set([...(d.juntos || []), ...o.juntos])].filter(x => x !== d.id).slice(-60);
+    for (const w of this.items.values())
+      if (w.juntos?.includes(origenId)) w.juntos = [...new Set(w.juntos.map(x => x === origenId ? d.id : x))].filter(x => x !== w.id);
     if (o.distintos) d.distintos = [...new Set([...(d.distintos || []), ...o.distintos])].filter(x => x !== d.id);
     this.items.delete(origenId);
     this._guardar();
@@ -320,10 +328,65 @@ export class Visitantes {
     if (!v) return null;
     const no = new Set(v.distintos || []);
     return [...this.items.values()]
-      .filter(w => w !== v && !no.has(w.id) && !(w.distintos || []).includes(v.id))
+      .filter(w => w !== v && !no.has(w.id) && !this.separados(v, w))
       .map(w => ({ ...publico(w), similitud: +this.parecido(v, w).toFixed(3), ropa: this.ropaEntre(v, w) }))
       .filter(w => w.similitud >= minimo)
       .sort((x, y) => y.similitud - x.similitud).slice(0, n);
+  }
+
+  /**
+   * Vistos a la vez en la misma imagen: prueba de que son personas distintas.
+   * Nunca se unen solos ni se sugieren como repetidos. Devuelve si cambió algo.
+   */
+  juntos(ids) {
+    let cambio = false;
+    for (const a of ids) for (const b of ids) {
+      if (a === b) continue;
+      const x = this.items.get(a);
+      if (!x || (x.juntos || []).includes(b)) continue;
+      x.juntos = [...(x.juntos || []), b].slice(-60);
+      cambio = true;
+    }
+    if (cambio) this._guardar();
+    return cambio;
+  }
+
+  /** ¿Hay algo que pruebe que `a` y `b` son personas distintas? */
+  separados(a, b) {
+    return (a.distintos || []).includes(b.id) || (b.distintos || []).includes(a.id) ||
+           (a.juntos || []).includes(b.id) || (b.juntos || []).includes(a.id);
+  }
+
+  /**
+   * La misma persona que el rastreador acaba de perder: en vez de dar de alta
+   * un visitante nuevo, se reconoce al que se fue hace un momento. Pasaba con
+   * caras de perfil o borrosas (117/118, 120/121): la cara sola no se parecía
+   * a la anterior, pero era la misma persona, con la misma ropa, en el mismo
+   * sitio, segundos después.
+   *
+   * @param {{id:string}[]} recientes  candidatos que ya cumplen tiempo y sitio
+   *        (los filtra el servicio, que sabe dónde y cuándo se vio a cada uno)
+   * @param {object} ropa       descriptor de la ropa de ahora
+   * @param {string} dia
+   * @param {Float32Array} huella  la cara de ahora
+   * @param {boolean} caraBuena    la toma de ahora es buena
+   */
+  reaparecido(recientes, ropa, dia, huella, caraBuena, minRopa = Visitantes.ROPA_MISMA) {
+    if (!ropa) return null;
+    let mejor = null;
+    for (const { id } of recientes) {
+      const v = this.items.get(id);
+      if (!v) continue;
+      const pr = this.ropaDelDia(v, ropa, dia);
+      if (pr == null || pr < minRopa) continue;
+      let s = -1;
+      for (const h of v.huellas) s = Math.max(s, coseno(huella, h));
+      // Dos caras buenas que no se parecen NADA: manda la cara, es otra
+      // persona vestida igual (uniformes, hermanos).
+      if (caraBuena && (v.caraTam ?? 0) >= 75 && s < 0.05) continue;
+      if (!mejor || pr > mejor.ropa) mejor = { visitante: v, similitud: +s.toFixed(4), ropa: +pr.toFixed(3) };
+    }
+    return mejor;
   }
 
   /** Confirmado por una persona: `a` y `b` NO son el mismo; no volver a sugerirlo. */
@@ -358,10 +421,36 @@ export class Visitantes {
       .slice(0, n).map(v => {
         // Posible repetido: cara bastante parecida, o algo parecida y con la
         // misma ropa el mismo día.
-        const p = (this.parecidos(v.id, 4, 0.3) || []).find(w =>
-          w.similitud >= this.umbralRepetido || (w.ropa != null && w.ropa >= Visitantes.ROPA_MISMA && w.similitud >= 0.3));
+        const p = (this.parecidos(v.id, 4, 0.3) || []).find((w, i) =>
+          w.similitud >= this.umbralRepetido ||
+          // Su MEJOR parecido, aunque no llegue: en esta cámara la misma persona
+          // puede quedar en 0.55-0.65 (118/173: 0.59). Se pregunta, no se une.
+          (i === 0 && w.similitud >= Visitantes.CARA_DUDA) || (w.ropa != null && w.ropa >= Visitantes.ROPA_MISMA && w.similitud >= 0.45))
+          || this._mismaRopaCerca(v);
         return { ...publico(v), repetido: p ? { id: p.id, alias: p.alias, numero: p.numero, similitud: p.similitud, ropa: p.ropa } : null };
       });
+  }
+
+  /**
+   * Duda para el panel: la misma ropa el mismo día y vistos con menos de
+   * 10 min de diferencia, aunque la cara no ayude (perfil, borrosa). No se
+   * une sola: se pregunta en «Confirmar coincidencias».
+   */
+  _mismaRopaCerca(v, minutos = 10) {
+    if (!v.ropa?.length) return null;
+    let m = null;
+    for (const w of this.items.values()) {
+      if (w === v || this.separados(v, w) || !w.ropa?.length) continue;
+      const dt = Math.min(Math.abs(Date.parse(v.primera) - Date.parse(w.ultima)),
+                          Math.abs(Date.parse(w.primera) - Date.parse(v.ultima)));
+      if (dt > minutos * 60000) continue;
+      const r = this.ropaEntre(v, w);
+      // Misma ropa clara, o ropa parecida (el recorte arrastra a quien está al
+      // lado) con algo de cara: 160/164, 1 min, ropa 0.81 y cara 0.48.
+      if (r == null || (r < Visitantes.ROPA_MISMA && !(r >= 0.75 && this.parecido(v, w) >= 0.4))) continue;
+      if (!m || r > m.ropa) m = { id: w.id, alias: w.alias, numero: w.numero, similitud: +this.parecido(v, w).toFixed(3), ropa: r };
+    }
+    return m;
   }
 
   get tamano() { return this.items.size; }
