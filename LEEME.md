@@ -9,7 +9,7 @@ Necesitas **Windows 10/11**, **Node.js 20+** y, mejor, una tarjeta gráfica.
 Sin tarjeta gráfica funciona igual, pero más lento.
 
 ```powershell
-cd camara\camara-servidor
+cd massive-camaras
 powershell -ExecutionPolicy Bypass -File .\INSTALAR.ps1
 ```
 

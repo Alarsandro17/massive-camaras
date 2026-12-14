@@ -1,5 +1,5 @@
 # Prepara camara-servidor en una PC nueva (Windows), después de descargar el repo.
-# Uso, desde esta carpeta:   powershell -ExecutionPolicy Bypass -File .\INSTALAR.ps1
+# Uso, desde la carpeta del repo:   powershell -ExecutionPolicy Bypass -File .\INSTALAR.ps1
 #
 # 1. Instala las dependencias de Node (necesita Node 20 o más nuevo).
 # 2. Descarga MediaMTX y ffmpeg (no van en el repo: pesan ~250 MB).

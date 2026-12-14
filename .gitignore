@@ -1,0 +1,37 @@
+# Dependencias y binarios descargados (INSTALAR.ps1 los trae)
+node_modules/
+*.exe
+*.dll
+*.zip
+ffmpeg-*/
+
+# Modelos: solo van los tres que usa el servicio
+*.onnx
+!modelos/rtdetr.onnx
+!modelos/yunet.onnx
+!modelos/sface.onnx
+
+# Configuración con contraseñas (se versionan los *.ejemplo.*)
+servicio.config.json
+mediamtx.yml
+*.local.json
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+
+# Datos biométricos y de cada instalación: nunca al repo
+reconocimiento/*.json
+capturas/
+clips/
+caras/
+cuerpos/
+grabaciones/
+banco/
+respaldos/
+panel/rostros.html
+
+# Registros
+*.log
+e[0-9].txt
