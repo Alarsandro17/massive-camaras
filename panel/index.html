@@ -534,6 +534,18 @@
       <input id="clave" type="password" autocomplete="current-password" required>
       <button class="principal" type="submit">Entrar</button>
       <div class="error" id="errorEntrada"></div>
+      <button type="button" id="btnOlvide" style="background:none;border:0;padding:0;margin-top:12px;color:inherit;opacity:.75;text-decoration:underline;cursor:pointer;font:inherit;font-size:.9em">¿Olvidaste tu contraseña?</button>
+      <div id="avisoOlvide" style="margin-top:8px;font-size:.9em"></div>
+    </form>
+    <!-- Se muestra al volver desde el enlace del correo de recuperación. -->
+    <form id="formNuevaClave" class="oculto">
+      <p style="margin:0 0 8px">Escribe tu nueva contraseña.</p>
+      <label for="claveNueva">Nueva contraseña</label>
+      <input id="claveNueva" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="claveNueva2">Repítela</label>
+      <input id="claveNueva2" type="password" autocomplete="new-password" minlength="8" required>
+      <button class="principal" type="submit">Guardar contraseña</button>
+      <div class="error" id="errorNuevaClave"></div>
     </form>
   </div>
 </div>
@@ -925,13 +937,45 @@ $('#formEntrada')?.addEventListener('submit', async e => {
   });
   if (error) $('#errorEntrada').textContent = traducir(error.message);
 });
+// Olvidé mi contraseña: Supabase manda un correo con un enlace que vuelve a
+// esta misma página; al llegar, onAuthStateChange recibe PASSWORD_RECOVERY y
+// se pide la clave nueva (sin eso, el enlace llevaba a la página de Supabase).
+let recuperando = false;
+$('#btnOlvide')?.addEventListener('click', async () => {
+  const aviso = $('#avisoOlvide'), correo = $('#correo').value.trim();
+  $('#errorEntrada').textContent = '';
+  if (!correo) { aviso.textContent = 'Escribe tu correo arriba y vuelve a pulsar.'; $('#correo').focus(); return; }
+  if (!sb) { aviso.textContent = 'No disponible en modo demostración.'; return; }
+  aviso.textContent = 'Enviando…';
+  const { error } = await sb.auth.resetPasswordForEmail(correo, { redirectTo: location.origin + location.pathname });
+  aviso.textContent = error ? traducir(error.message)
+    : `Si ${correo} tiene cuenta, te llegó un correo con un enlace para cambiar la contraseña. Revisa también el spam.`;
+});
+$('#formNuevaClave')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const a = $('#claveNueva').value, b = $('#claveNueva2').value, err = $('#errorNuevaClave');
+  err.textContent = '';
+  if (a !== b) { err.textContent = 'Las dos contraseñas no coinciden.'; return; }
+  const { error } = await sb.auth.updateUser({ password: a });
+  if (error) { err.textContent = traducir(error.message); return; }
+  recuperando = false;
+  $('#formNuevaClave').classList.add('oculto'); $('#formEntrada').classList.remove('oculto');
+  history.replaceState(null, '', location.pathname);
+  const { data } = await sb.auth.getSession();   // ya entra con la clave nueva
+  mostrarSesion(data.session);
+});
 // En modo demostración no hay sesión (sb es null): «Salir» vuelve al panel normal.
 $('#btnSalir')?.addEventListener('click', () => sb ? sb.auth.signOut() : location.assign(location.pathname));
 
 const traducir = m =>
   /invalid login/i.test(m) ? 'Correo o contraseña incorrectos.'
   : /email not confirmed/i.test(m) ? 'Falta confirmar el correo.'
+  : /rate limit|seconds/i.test(m) ? 'Espera un momento antes de pedir otro correo.'
+  : /should be different/i.test(m) ? 'La nueva contraseña debe ser distinta de la anterior.'
+  : /at least/i.test(m) ? 'La contraseña es muy corta (mínimo 8 caracteres).'
   : m;
+
+let mostrarSesion = () => {};
 
 if (sb) {
   // Supabase avisa también al renovar el token (cada hora) y a veces al volver
@@ -939,7 +983,17 @@ if (sb) {
   // mientras el anterior aún se cerraba, y las actualizaciones podían dejar de
   // llegar sin decir nada. Se arranca una vez por sesión.
   let arrancado = false;
-  sb.auth.onAuthStateChange((_e, sesion) => {
+  sb.auth.onAuthStateChange((evento, sesion) => {
+    if (evento === 'PASSWORD_RECOVERY' || recuperando) {
+      recuperando = true;
+      $('#vistaEntrada').classList.remove('oculto'); $('#vistaPanel').classList.add('oculto');
+      $('#formEntrada').classList.add('oculto'); $('#formNuevaClave').classList.remove('oculto');
+      $('#claveNueva').focus();
+      return;
+    }
+    mostrarSesion(sesion);
+  });
+  mostrarSesion = sesion => {
     const dentro = !!sesion;
     $('#vistaEntrada').classList.toggle('oculto', dentro);
     $('#vistaPanel').classList.toggle('oculto', !dentro);
@@ -950,7 +1004,7 @@ if (sb) {
       // Al salir se corta también el vídeo en vivo y las detecciones.
       soltarTodas();
     }
-  });
+  };
   sb.auth.getSession();
 }
 
