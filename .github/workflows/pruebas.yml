@@ -1,0 +1,28 @@
+# Pruebas automáticas en cada push y pull request.
+# Windows, porque el aparato corre en Windows (ffmpeg.exe, mediamtx.exe, rutas).
+# Las pruebas con la cámara real (npm run test:hil) NO corren aquí.
+name: pruebas
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # El mismo instalador que se usa en un hotel: npm ci, MediaMTX, ffmpeg y
+      # las configs de ejemplo. Así también se prueba que el instalador funciona.
+      - name: Instalar
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\INSTALAR.ps1
+      - name: Pruebas
+        run: npm test

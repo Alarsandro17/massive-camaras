@@ -1,1 +1,12 @@
-{"name":"sentry-conteo","private":true,"type":"commonjs","dependencies":{"onnxruntime-node":"^1.30.0"}}
+{
+  "name": "sentry-conteo",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test --test-reporter=spec \"pruebas/*.test.mjs\"",
+    "test:hil": "node reconocimiento/probar.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-node": "^1.30.0"
+  }
+}

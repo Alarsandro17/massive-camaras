@@ -1,0 +1,48 @@
+# Pruebas
+
+## Cómo correrlas
+
+```powershell
+npm ci          # una vez (o INSTALAR.ps1, que además trae ffmpeg y MediaMTX)
+npm test        # unitarias, integración y las pruebas heredadas
+```
+
+Runner: `node --test` (viene con Node 22; no hay que instalar nada). Las pruebas
+viven en `pruebas/*.test.mjs`.
+
+| Archivo | Nivel | Qué cubre |
+|---|---|---|
+| `pruebas/heredadas.test.mjs` | varias | Ejecuta los `test-*.mjs` de la raíz tal como están y exige código 0. Los que necesitan `ffmpeg.exe` o `mediamtx.exe` se **omiten** (con el motivo) si faltan. |
+| `pruebas/sintaxis.test.mjs` | estática | `node --check` sobre todos los `.mjs`/`.js`. |
+| `pruebas/api-seguridad.test.mjs` | unitaria | En qué interfaz escucha la API y qué orígenes pueden usarla. |
+| `pruebas/api-servicio.test.mjs` | integración | Arranca `servicio.mjs` con una config temporal (sin cámaras ni nube) y le habla por HTTP. |
+| `pruebas/umbral-registrados.test.mjs` | unitaria | Riesgo del umbral de personas registradas. Dos pruebas `todo` hasta calibrar con la C230. |
+
+`todo` = se ejecuta y se informa, pero no rompe `npm test`. Se usa solo para
+riesgos documentados que esperan una decisión con datos.
+
+## Pruebas con la cámara (hardware-in-the-loop)
+
+No corren en CI ni en `npm test`:
+
+```powershell
+$env:CAM_RTSP = "rtsp://<cuenta-camara>@<IP>:554/stream1"; npm run test:hil
+```
+
+La URL lleva contraseña: ponla solo en la variable de la sesión, nunca en un
+archivo versionado.
+
+## Reglas
+
+- **TDD:** primero la prueba, se ve fallar por la razón esperada (RED), luego el
+  cambio mínimo (GREEN), luego se ordena (REFACTOR) con todo en verde.
+- Cada error corregido deja una prueba que impida que vuelva.
+- **Datos biométricos:** en el repositorio solo van imágenes sintéticas. Los
+  vídeos y caras reales para calibrar o para E2E son de personas del equipo con
+  consentimiento escrito y se guardan fuera de git.
+- No se escriben resultados que no salieron de una ejecución real.
+
+## CI
+
+`.github/workflows/pruebas.yml`: Windows, Node 22, `INSTALAR.ps1` y `npm test`
+en cada push y pull request.
