@@ -12,6 +12,12 @@
 - **Acción necesaria si se sirve el panel desde otra dirección:** añadirla a
   `origenesPanel` en `servicio.config.json`.
 
+### Reconocimiento
+- Lupa: lee la señal alta con `-use_wallclock_as_timestamps 1`. Con las marcas
+  de tiempo de la Tapo C230, el filtro `fps=3` entregaba a tirones (hasta
+  789 ms entre fotogramas); ahora llegan parejos, entre 240 y 430 ms. Medido
+  con la cámara real.
+
 ### Pruebas
 - `npm test` con `node --test`: envuelve las 9 pruebas existentes sin cambiarlas,
   añade comprobación de sintaxis, pruebas unitarias y de integración de la API,

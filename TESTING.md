@@ -16,6 +16,9 @@ viven en `pruebas/*.test.mjs`.
 | `pruebas/sintaxis.test.mjs` | estática | `node --check` sobre todos los `.mjs`/`.js`. |
 | `pruebas/api-seguridad.test.mjs` | unitaria | En qué interfaz escucha la API y qué orígenes pueden usarla. |
 | `pruebas/api-servicio.test.mjs` | integración | Arranca `servicio.mjs` con una config temporal (sin cámaras ni nube) y le habla por HTTP. |
+| `pruebas/lupa.test.mjs` | unitaria | Orden de ffmpeg de la lupa: reloj de llegada como marca de tiempo (la Tapo manda marcas que saltan atrás). |
+| `pruebas/hil-rtsp.test.mjs` | unitaria | Cuentas de la medición RTSP: huecos por reloj, errores reales del decodificador, imagen vacía. |
+| `pruebas/hil-caras.test.mjs` | unitaria | Cuentas del banco de caras: ancho real, reconocida / falsa / desconocida, resumen y veredicto contra los objetivos. |
 | `pruebas/umbral-registrados.test.mjs` | unitaria | Riesgo del umbral de personas registradas. Dos pruebas `todo` hasta calibrar con la C230. |
 
 `todo` = se ejecuta y se informa, pero no rompe `npm test`. Se usa solo para
@@ -37,6 +40,15 @@ $env:CAM_RTSP = "rtsp://<cuenta-camara>@<IP>:554/stream1"; npm run test:hil
 vale `$env:CAMERA_RTSP_URL`. La contraseña nunca se imprime ni se guarda
 (`hil/rtsp.mjs` → `ocultarClaves`). `mediciones/` está en `.gitignore`.
 Las cuentas de la medición tienen pruebas unitarias en `pruebas/hil-rtsp.test.mjs`.
+
+Caras por distancia (3, 4 y 5 m), con personas que consienten: protocolo completo en
+[docs/camera-calibration.md](docs/camera-calibration.md).
+
+```powershell
+npm run medir:caras -- --camara c230 --persona ana --enrolar
+npm run medir:caras -- --camara c230 --persona ana --distancia 3
+npm run medir:caras -- --resumen
+```
 
 ## Reglas
 

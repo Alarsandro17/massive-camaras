@@ -1,0 +1,130 @@
+# Calibración de caras por distancia · Tapo C230 (Fase 3)
+
+Objetivo: saber, con **medidas reales**, si el sistema reconoce a una persona
+a 3, 4 y 5 m, y fijar `rostros.anchoRealMin` y el umbral con evidencia, sin
+estimaciones.
+
+| Objetivo | Valor |
+|---|---|
+| Reconocida a 3 m | ≥ 95 % de los fotogramas |
+| Reconocida a 4 m | ≥ 90 % de los fotogramas |
+| Identificaciones falsas | ≤ 1 % |
+| Muestras mínimas por distancia | 30 fotogramas (10 s a 3 fps); con menos no hay veredicto |
+
+"Desconocida" no es un fallo grave. "Falsa" (dice que es otra persona) sí lo es.
+
+## Lo que ya está medido (18-dic-2026)
+
+- La lupa recibe 3 fps **parejos** de la C230, entre 240 y 430 ms por fotograma,
+  y nunca se quedó sin fotograma fresco. Antes del cambio a
+  `-use_wallclock_as_timestamps` había fotogramas de hasta 789 ms y ráfagas
+  de 9 ms (`pruebas/lupa.test.mjs`).
+- El banco procesa los 3 fps completos: 60 fotogramas en 20 s, con RT-DETR por
+  WebGPU.
+
+## ⚠ Hallazgo: el corte de distancia del servicio
+
+`servicio.mjs` no identifica caras más chicas que `anchoRealMin` (80) px **a
+escala 1920**. Con la C230 a 2880 de ancho, eso equivale a **120 px reales**.
+Según la ficha de la cámara (75–86° de campo horizontal), una cara de 16 cm
+mide unos 100 px a 3 m, 75 px a 4 m y 60 px a 5 m. Con el valor actual, **el
+servicio no identificaría a nadie más allá de ~2–2,5 m**.
+
+El valor 80 se midió en otra cámara, donde correspondía a 4 m. El LEEME ya
+pide calibrarlo por cámara. **No se cambia hasta tener estas mediciones**:
+bajar el corte sin evidencia trae duplicados y mezclas (regla: no bajar
+umbrales sin evidencia). El resumen del banco marca con ⚠ las distancias que
+el corte actual eliminaría.
+
+## Antes de empezar
+
+1. **Consentimiento.** 2 o 3 personas que acepten. Se les explica que:
+   - Se guarda una huella numérica de su cara, no una foto.
+   - Queda solo en esta PC, en `mediciones/`, que está fuera de git.
+   - Se borra al terminar (último paso).
+
+   Cada una usa un **alias** (`ana`, `p1`…), nunca su nombre real. Hacen falta
+   al menos 2 personas para medir identificaciones falsas.
+2. **Cámara.** A la altura a la que irá instalada en el hotel; si aún no se
+   sabe, a 2,2 m. Inclinada hacia abajo como máximo 15°, mirando a un pasillo
+   o espacio libre de al menos 6 m. Nada delante del lente: ni la caja ni
+   cables. Anotar la altura y la inclinación en la tabla de resultados.
+3. **Marcas en el suelo** con cinta métrica, medidas en horizontal desde la
+   vertical del lente: **1,5 m** (enrolar), **3 m**, **4 m** y **5 m**.
+4. **Campo de visión** (para comprobar la ficha). En la marca de 3 m, alguien
+   camina de lado hasta salir de la imagen por cada borde, mirando la vista en
+   vivo de la app Tapo. Se marcan los dos puntos y se mide la distancia `W`
+   entre ellos. FOV = 2·atan(W / 6) (con `W` en metros, a 3 m).
+5. **Luz** normal del lugar. Si hay ventana detrás de la persona, anotarlo: el
+   contraluz oscurece la cara.
+
+## Medición
+
+Todo desde la carpeta del repo. La cámara se toma de `servicio.config.json`.
+
+```powershell
+npm run medir:caras -- --camara c230 --persona ana --enrolar
+```
+
+`ana` se para en la marca de 1,5 m, de frente y quieta, 15 s. Si salen menos
+de 3 tomas buenas, el programa se niega a enrolar y dice por qué (poca luz,
+perfil, movida…).
+
+Después, para cada distancia:
+
+```powershell
+npm run medir:caras -- --camara c230 --persona ana --distancia 3
+```
+
+30 s en la marca, mirando hacia la cámara, con movimientos naturales de cabeza
+(sin quedarse rígida). Repetir con `--distancia 4` y `--distancia 5`.
+Durante la medición, **nadie más** dentro de la imagen: los fotogramas con
+dos personas se descartan.
+
+Repetir el enrolamiento y las 3 distancias con cada persona.
+
+## Resultados
+
+```powershell
+npm run medir:caras -- --resumen
+```
+
+Por cada umbral (por defecto el de registrados, 0.363, y el de visitantes,
+0.55) y cada distancia muestra:
+- % de fotogramas con cara;
+- ancho de la cara en px reales y su equivalente a 1920;
+- % de calidad buena y los motivos de las malas;
+- similitud mediana y p10 con su propia referencia;
+- % reconocida y % de identificaciones falsas;
+- **CUMPLE / NO CUMPLE**.
+
+Para comparar otros umbrales con las mismas muestras, sin volver a medir:
+`--umbral 0.4,0.45,0.5`.
+
+Las muestras de cada sesión se agregan a `mediciones/caras.jsonl`. Contienen
+números (ancho, similitudes, calidad), nunca huellas ni imágenes.
+
+| Fecha | Altura cámara | Inclinación | FOV medido | Personas | Luz | Notas |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+## Al terminar
+
+```powershell
+npm run medir:caras -- --borrar-referencias
+```
+
+Borra las huellas de referencia. `mediciones/caras.jsonl` se puede conservar
+(no tiene datos biométricos) o borrarse con la carpeta.
+
+## Qué se decide con estos datos
+
+1. **`anchoRealMin` de la C230:** el ancho p10 a la mayor distancia que cumple
+   el objetivo sin falsas.
+2. **Umbral de registrados** (decisión pendiente desde la Fase 0: 0.363 o
+   0.55): el más alto que sigue cumpliendo a 3 y 4 m con 0 % de falsas.
+3. Si 4–5 m no llegan: probar `deteccion.tam` 1280×736, otro ángulo de la
+   cámara o más luz. Cambiar de modelo se hace solo con una prueba comparativa.
+
+Lo siguiente, en fases posteriores: caminando hacia la cámara, de 6 m a 2 m;
+lentes, gorra y mascarilla (Fase 6).

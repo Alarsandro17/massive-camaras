@@ -15,6 +15,18 @@ import { Worker } from 'node:worker_threads';
 
 export const LADO = 640;
 
+/**
+ * Orden de ffmpeg de la lupa. `-use_wallclock_as_timestamps 1`: las marcas de
+ * tiempo de la Tapo saltan hacia atrás y el filtro fps=3 entregaba a tirones
+ * (hasta 789 ms entre fotogramas y ráfagas de 9 ms, medido 18-dic-2026). Con
+ * el reloj de llegada: 209-464 ms, parejo. Ver pruebas/lupa.test.mjs.
+ */
+export function argsLupa({ url, fps, ancho, alto }) {
+  return ['-hide_banner', '-loglevel', 'error', '-rtsp_transport', 'tcp', '-timeout', '10000000',
+    '-use_wallclock_as_timestamps', '1',
+    '-i', url, '-an', '-vf', `fps=${fps},scale=${ancho}:${alto}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'];
+}
+
 // La tubería de ffmpeg se lee en un HILO PROPIO. En el hilo principal, con
 // el reconocimiento ocupándolo, los datos de la tubería se recogían tarde:
 // ffmpeg se quedaba esperando (0 % de CPU, medido 10-dic-2026), MediaMTX lo
@@ -30,8 +42,7 @@ const est = new Float64Array(w.sabEst);          // [0] cuál, [1] ts (0 = ningu
 let ff = null, parando = false, fallos = 0;
 function iniciar() {
   if (ff || parando) return;
-  ff = spawn(w.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-rtsp_transport', 'tcp', '-timeout', '10000000',
-    '-i', w.url, '-an', '-vf', \`fps=\${w.fps},scale=\${w.ancho}:\${w.alto}\`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+  ff = spawn(w.ffmpeg, w.args);
   let cual = 0, lleno = 0, err = '';
   ff.stdout.on('data', t => {
     let o = 0;
@@ -72,7 +83,7 @@ export class Lupa {
     this.bufs = [Buffer.from(sab0), Buffer.from(sab1)];
     this.est = new Float64Array(sabEst);
     const h = this.hilo = new Worker(HILO, { eval: true, workerData: {
-      ffmpeg: this.ffmpeg, url: this.url, ancho: this.ancho, alto: this.alto, fps: this.fps, sab0, sab1, sabEst } });
+      ffmpeg: this.ffmpeg, args: argsLupa(this), ancho: this.ancho, alto: this.alto, sab0, sab1, sabEst } });
     h.on('message', m => {
       if (m.vuelta) this.log(`lupa: señal alta de vuelta tras ${m.vuelta} intento(s)`);
       // Con la cámara apagada se repetiría cada 15 s: el primero y cada 40.

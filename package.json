@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node --test --test-reporter=spec \"pruebas/*.test.mjs\"",
     "test:hil": "node reconocimiento/probar.mjs",
-    "medir:rtsp": "node hil/medir-rtsp.mjs"
+    "medir:rtsp": "node hil/medir-rtsp.mjs",
+    "medir:caras": "node hil/medir-caras.mjs"
   },
   "dependencies": {
     "onnxruntime-node": "^1.30.0"
