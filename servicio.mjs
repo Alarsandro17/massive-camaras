@@ -36,6 +36,7 @@ import { Clips } from './clips.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
 import { servidor as servidorRtmp, urlEntrada, hostValido, puertoValido } from './entrada-rtmp.mjs';
 import { leerTam, reducir } from './deteccion.mjs';
+import { hostEscucha, politicaCors } from './api-seguridad.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 // SERVICIO_CONFIG existe para poder probar con otra configuración (sin nube,
@@ -1230,8 +1231,8 @@ function arrancarCamara(c) {
 
 // ---------------------------------------------------------------- API
 const json = (res, obj, cod = 200) => {
-  res.writeHead(cod, { 'Content-Type': 'application/json; charset=utf-8',
-                       'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+  // CORS no va aquí: lo pone atender() según el origen (api-seguridad.mjs).
+  res.writeHead(cod, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj, null, 2));
 };
 
@@ -1251,7 +1252,6 @@ function servirVideo(req, res, p) {
   const cab = {
     'Content-Type': 'video/mp4',
     'Accept-Ranges': 'bytes',
-    'Access-Control-Allow-Origin': '*',
     // Un clip nunca cambia, pero caduca al podarse: se cachea un rato.
     'Cache-Control': 'private, max-age=600',
   };
@@ -1348,12 +1348,12 @@ async function atender(req, res) {
   const url = new URL(req.url, 'http://x');
   const ruta = url.pathname;
 
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
-  // Sin esto el navegador rechaza el PUT y el DELETE del panel (editar y
-  // quitar cámaras, guardar el servidor RTMP): solo GET, HEAD y POST pasan
-  // sin que el servidor diga expresamente que los admite.
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  // Solo el panel puede usar la API desde un navegador (ver api-seguridad.mjs).
+  // Una web ajena abierta en esta PC recibe 403 antes de tocar nada.
+  const cors = politicaCors(req.headers.origin, cfg);
+  if (!cors.permitido)
+    return json(res, { error: 'origen no permitido: añádelo a origenesPanel en servicio.config.json' }, 403);
+  for (const [k, v] of Object.entries(cors.cabeceras)) res.setHeader(k, v);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
 
   if (ruta === '/api/v1/salud') return json(res, { ok: true, camaras: camaras.size, eventos: eventos.length });
@@ -1896,7 +1896,7 @@ async function atender(req, res) {
     try {
       const img = fs.readFileSync(p);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length,
-        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=600' });
+        'Cache-Control': 'private, max-age=600' });
       return res.end(img);
     } catch { return json(res, { error: 'foto no encontrada' }, 404); }
   }
@@ -1909,7 +1909,7 @@ async function atender(req, res) {
     try {
       const img = fs.readFileSync(p);
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length,
-        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=600' });
+        'Cache-Control': 'private, max-age=600' });
       return res.end(img);
     } catch { return json(res, { error: 'cara no encontrada' }, 404); }
   }
@@ -1922,7 +1922,6 @@ async function atender(req, res) {
       const img = fs.readFileSync(p);
       res.writeHead(200, {
         'Content-Type': 'image/jpeg', 'Content-Length': img.length,
-        'Access-Control-Allow-Origin': '*',
         // Una captura nunca cambia, pero caduca: la cacheamos un rato y no
         // para siempre, porque el archivo se borra al podar.
         'Cache-Control': 'private, max-age=600',
@@ -1964,7 +1963,6 @@ async function atender(req, res) {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': '*',
     });
     res.write('retry: 3000\n\n');
     mirones.add(res);
@@ -1978,7 +1976,6 @@ async function atender(req, res) {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive', 'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': '*',
     });
     res.write('retry: 3000\n\n');
     res.write(`event: estado\ndata: ${JSON.stringify({ camaras: [...camaras.entries()].map(([i, e]) => resumen(i, e)) })}\n\n`);
@@ -2014,10 +2011,15 @@ const servidorApi = http.createServer(async (req, res) => {
 });
 // Puerto ocupado (otro servicio.mjs abierto): mejor parar que seguir sin API.
 servidorApi.on('error', e => { log('la API no pudo abrirse:', e.message); process.exit(1); });
-servidorApi.listen(cfg.puerto || 4000, async () => {
-  log(`API escuchando en http://localhost:${cfg.puerto || 4000}/api/v1/`);
+// Solo en esta PC (127.0.0.1) salvo que la config pida otra interfaz, y
+// entonces con apiKey obligatoria (ver api-seguridad.mjs).
+let HOST_API;
+try { HOST_API = hostEscucha(cfg); }
+catch (e) { log(e.message); process.exit(1); }
+servidorApi.listen(cfg.puerto || 4000, HOST_API, async () => {
+  log(`API escuchando en http://${HOST_API}:${cfg.puerto || 4000}/api/v1/`);
   if (cfg.apiKey) log('autenticación por X-API-Key activada');
-  else log('SIN apiKey: la API está abierta. Pon una antes de exponerla.');
+  else log('SIN apiKey: la API solo acepta conexiones de esta misma PC.');
   // Sin modelo no hay conteo: mejor parar con el motivo a la vista que seguir
   // con la API abierta y ninguna cámara analizando.
   try { await cargarModelo(); }

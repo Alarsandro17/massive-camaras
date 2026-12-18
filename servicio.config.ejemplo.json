@@ -6,6 +6,12 @@
     "usuario": "backend",
     "clave": "CLAVE-DEL-BACKEND"
   },
+  "_api": "host: interfaz donde escucha la API. Por defecto 127.0.0.1 (solo esta PC). Para abrirla en la red (p. ej. 0.0.0.0) es OBLIGATORIA una apiKey o el servicio no arranca. origenesPanel: las webs que pueden usar la API desde un navegador; cualquier otro origen recibe 403.",
+  "host": "127.0.0.1",
+  "origenesPanel": [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+  ],
   "apiKey": "",
   "modelo": "modelos/rtdetr.onnx",
   "proveedores": [
