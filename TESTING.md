@@ -26,11 +26,17 @@ riesgos documentados que esperan una decisión con datos.
 No corren en CI ni en `npm test`:
 
 ```powershell
+# Señal RTSP: códec, resolución, fps reales, bitrate, huecos, errores (stream1 y stream2)
+npm run medir:rtsp -- --camara c230 --ambos --seg 60 --salida mediciones/c230.json
+
+# Caras en un fotograma real
 $env:CAM_RTSP = "rtsp://<cuenta-camara>@<IP>:554/stream1"; npm run test:hil
 ```
 
-La URL lleva contraseña: ponla solo en la variable de la sesión, nunca en un
-archivo versionado.
+`--camara` lee la dirección de `servicio.config.json` (fuera de git); también
+vale `$env:CAMERA_RTSP_URL`. La contraseña nunca se imprime ni se guarda
+(`hil/rtsp.mjs` → `ocultarClaves`). `mediciones/` está en `.gitignore`.
+Las cuentas de la medición tienen pruebas unitarias en `pruebas/hil-rtsp.test.mjs`.
 
 ## Reglas
 
