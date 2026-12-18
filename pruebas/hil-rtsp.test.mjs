@@ -3,7 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ocultarClaves, fraccion, resumenVideo, estadisticaPaquetes, pixelesCara } from '../hil/rtsp.mjs';
+import { ocultarClaves, fraccion, resumenVideo, estadisticaPaquetes, pixelesCara,
+         estadisticaLlegadas, erroresDecodificacion, avisoImagen } from '../hil/rtsp.mjs';
 
 // ------------------------------------------------------------ ocultarClaves
 test('oculta la contraseña de una URL RTSP y deja el usuario y la IP', () => {
@@ -95,4 +96,49 @@ test('píxeles de una cara de 16 cm según distancia, ancho de imagen y FOV hori
   assert.equal(Math.round(pixelesCara({ distanciaM: 3, anchoImagen: 2880, fovHGrados: 75 })), 100);
   assert.equal(Math.round(pixelesCara({ distanciaM: 5, anchoImagen: 2880, fovHGrados: 86 })), 49);
   assert.equal(Math.round(pixelesCara({ distanciaM: 4, anchoImagen: 1920, fovHGrados: 75, caraM: 0.16 })), 50);
+});
+
+// ------------------------------------------------ medido en la C230 (18-dic)
+// La Tapo manda marcas de tiempo que saltan hacia atrás (1,44 s → 1,07 s):
+// los huecos se miden con el RELOJ de la PC al llegar cada fotograma, que es
+// lo que de verdad vive el servicio.
+
+test('estadisticaLlegadas: fotogramas por reloj, sin huecos si llegan parejos', () => {
+  const t = Array.from({ length: 151 }, (_, i) => 1000 + i * 50);      // 20 fps durante 7,5 s
+  const e = estadisticaLlegadas(t);
+  assert.equal(e.fotogramas, 151);
+  assert.equal(e.fpsReloj.toFixed(1), '20.1');
+  assert.equal(e.huecos, 0);
+  assert.equal(Math.round(e.intervaloNormalMs), 50);
+});
+
+test('estadisticaLlegadas: un parón de medio segundo es un hueco', () => {
+  const t = Array.from({ length: 100 }, (_, i) => i * 50 + (i >= 60 ? 450 : 0));
+  const e = estadisticaLlegadas(t);
+  assert.equal(e.huecos, 1);
+  assert.equal(Math.round(e.peorHuecoMs), 500);
+});
+
+test('estadisticaLlegadas con menos de 2 fotogramas: null', () => {
+  assert.equal(estadisticaLlegadas([5]), null);
+});
+
+test('erroresDecodificacion ignora los avisos de marcas de tiempo del muxer y cuenta los del decodificador', () => {
+  const lineas = [
+    '[null @ 000001ae39a6d1c0] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 11 >= 4',
+    '[h264 @ 0000020a] error while decoding MB 120 45, bytestream -5',
+    '[h264 @ 0000020a] concealing 2160 DC, 2160 AC, 2160 MV errors in P frame',
+    '[hevc @ 0000020a] Could not find ref with POC 12',
+    '',
+  ];
+  assert.equal(erroresDecodificacion(lineas), 3);
+});
+
+test('avisoImagen: 3K a 34 kbps (modo privacidad, imagen negra) se avisa', () => {
+  const a = avisoImagen({ ancho: 2880, alto: 1620 }, { kbps: 33.74, fpsEfectivo: 20 });
+  assert.match(a, /vac[ií]a|privacidad|tapad/i);
+});
+
+test('avisoImagen: 3K a 2 Mbps con escena real no avisa', () => {
+  assert.equal(avisoImagen({ ancho: 2880, alto: 1620 }, { kbps: 2000, fpsEfectivo: 20 }), null);
 });

@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ocultarClaves, resumenVideo, estadisticaPaquetes } from './rtsp.mjs';
+import { ocultarClaves, resumenVideo, estadisticaPaquetes, estadisticaLlegadas, erroresDecodificacion, avisoImagen } from './rtsp.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, def = null) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : def; };
@@ -57,6 +57,7 @@ function ejecutar(bin, args, limiteMs) {
   });
 }
 
+const red = (x, d = 1) => (x == null ? x : +x.toFixed(d));
 const RTSP = ['-rtsp_transport', 'tcp', '-timeout', '10000000'];
 
 async function medir(url, seg) {
@@ -68,23 +69,51 @@ async function medir(url, seg) {
   if (info.codigo !== 0) { r.error = info.errores.trim().split('\n').pop(); return r; }
   r.anuncia = resumenVideo(JSON.parse(info.salida));
 
-  // 2. Lo que llega de verdad durante `seg` segundos.
+  // 2. Paquetes durante `seg` segundos: bitrate y fotograma clave. (Los
+  // huecos NO se miden aquí: las marcas de tiempo de la Tapo saltan atrás.)
   const paq = await ejecutar(binario('ffprobe'), ['-v', 'error', ...RTSP, '-i', url, '-select_streams', 'v:0',
     '-show_entries', 'packet=pts_time,size,flags', '-of', 'json', '-read_intervals', `%+${seg}`], (seg + 40) * 1000);
   let paquetes = [];
   try { paquetes = JSON.parse(paq.salida).packets || []; } catch { /* salida cortada */ }
-  r.llega = estadisticaPaquetes(paquetes);
-  r.llegaReloj = { segundosDeReloj: +(paq.ms / 1000).toFixed(1) };
+  const ep = estadisticaPaquetes(paquetes);
+  r.paquetes = ep && { fotogramas: ep.fotogramas, fpsPorMarcas: red(ep.fpsEfectivo, 2), kbps: red(ep.kbps, 1), gopSeg: red(ep.gopSeg, 2) };
+  r.aviso = avisoImagen(r.anuncia, ep);
 
-  // 3. ¿Se decodifica limpio? Cada error es un fotograma dañado (paquete perdido).
-  const dec = await ejecutar(binario('ffmpeg'), ['-hide_banner', '-v', 'error', ...RTSP, '-i', url,
-    '-t', String(Math.min(seg, 30)), '-an', '-f', 'null', '-'], (Math.min(seg, 30) + 40) * 1000);
-  const lineas = dec.errores.split('\n').filter(l => l.trim());
-  r.decodificacion = { segundos: Math.min(seg, 30), lineasDeError: lineas.length, ejemplo: lineas.slice(0, 3) };
+  // 3. Decodificar como lo hace el servicio y apuntar con el reloj de la PC
+  // cuándo llega cada fotograma: fps reales, parones y fotogramas dañados.
+  r.reloj = await llegadas(url, seg);
   return r;
 }
 
-const red = (x, d = 1) => (x == null ? x : +x.toFixed(d));
+/** Decodifica `seg` segundos y devuelve la estadística de llegadas y los errores del decodificador. */
+function llegadas(url, seg) {
+  return new Promise(ok => {
+    const ANCHO = 64, ALTO = 36, TAM = ANCHO * ALTO;
+    const p = spawn(binario('ffmpeg'), ['-hide_banner', '-v', 'error', ...RTSP, '-i', url, '-t', String(seg), '-an',
+      '-fps_mode', 'passthrough', '-vf', `scale=${ANCHO}:${ALTO}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { windowsHide: true });
+    const tiempos = [];
+    let lleno = 0, err = '';
+    p.stdout.on('data', d => {
+      lleno += d.length;
+      while (lleno >= TAM) { tiempos.push(performance.now()); lleno -= TAM; }
+    });
+    p.stderr.on('data', d => { err += d; });
+    const t = setTimeout(() => p.kill(), (seg + 40) * 1000);
+    p.on('close', () => {
+      clearTimeout(t);
+      // Los primeros 2 s llegan en ráfaga (lo que la cámara tenía guardado): fuera.
+      const desde = (tiempos[0] ?? 0) + 2000;
+      const e = estadisticaLlegadas(tiempos.filter(x => x >= desde));
+      const lineas = ocultarClaves(err).split('\n').filter(l => l.trim());
+      ok({
+        ...(e && { fotogramas: e.fotogramas, fps: red(e.fpsReloj, 2), intervaloNormalMs: red(e.intervaloNormalMs, 1),
+                   huecos: e.huecos, peorHuecoMs: red(e.peorHuecoMs, 0) }),
+        erroresDecodificador: erroresDecodificacion(lineas),
+        ejemploError: lineas.find(l => /^\s*\[(h264|hevc|h265)\s@/i.test(l)) ?? null,
+      });
+    });
+  });
+}
 
 try {
   const seg = Number(arg('--seg', '60'));
@@ -96,7 +125,6 @@ try {
   for (const u of urls) {
     console.log(`midiendo ${ocultarClaves(u)} durante ${seg} s...`);
     const m = await medir(u, seg);
-    if (m.llega) for (const k of Object.keys(m.llega)) m.llega[k] = red(m.llega[k], k === 'fotogramas' || k === 'huecos' ? 0 : 2);
     informe.senales.push(m);
   }
   const texto = JSON.stringify(informe, null, 2);

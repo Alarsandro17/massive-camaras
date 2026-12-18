@@ -33,6 +33,17 @@ export function resumenVideo(json) {
 const mediana = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 
 /**
+ * Intervalos entre instantes ya ordenados (en la unidad que vengan): el normal
+ * (mediana), cuántos son huecos (> 1,8 veces el normal) y el peor.
+ */
+function intervalos(t) {
+  const d = [];
+  for (let i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]);
+  const normal = mediana(d);
+  return { normal, huecos: d.filter(x => x > normal * 1.8).length, peor: Math.max(0, ...d) };
+}
+
+/**
  * Lo que dice una tanda de paquetes de vídeo (`ffprobe -show_entries
  * packet=pts_time,size,flags`): cuántos fotogramas llegaron por segundo, a qué
  * bitrate, cada cuánto hay fotograma clave y cuántos huecos hubo (un hueco es
@@ -47,10 +58,7 @@ export function estadisticaPaquetes(paquetes) {
   if (p.length < 2) return null;
   const duracionSeg = p[p.length - 1].t - p[0].t;
   if (duracionSeg <= 0) return null;
-  const deltas = [];
-  for (let i = 1; i < p.length; i++) deltas.push(p[i].t - p[i - 1].t);
-  const normal = mediana(deltas);
-  const grandes = deltas.filter(d => d > normal * 1.8);
+  const iv = intervalos(p.map(x => x.t));
   const claves = p.filter(x => x.k).map(x => x.t);
   const bytes = p.reduce((s, x) => s + x.b, 0);
   return {
@@ -59,10 +67,49 @@ export function estadisticaPaquetes(paquetes) {
     fpsEfectivo: p.length / duracionSeg,
     kbps: bytes * 8 / duracionSeg / 1000,
     gopSeg: claves.length > 1 ? (claves[claves.length - 1] - claves[0]) / (claves.length - 1) : null,
-    intervaloNormalMs: normal * 1000,
-    huecos: grandes.length,
-    peorHuecoMs: Math.max(0, ...deltas) * 1000,
+    intervaloNormalMs: iv.normal * 1000,
+    huecos: iv.huecos,
+    peorHuecoMs: iv.peor * 1000,
   };
+}
+
+/**
+ * Lo mismo, pero con la hora de LLEGADA de cada fotograma decodificado (ms de
+ * reloj de la PC). Las marcas de tiempo de la Tapo saltan hacia atrás y no
+ * sirven para medir huecos; el reloj sí.
+ */
+export function estadisticaLlegadas(tiemposMs) {
+  const t = [...(tiemposMs || [])].sort((a, b) => a - b);
+  if (t.length < 2 || t[t.length - 1] === t[0]) return null;
+  const duracionSeg = (t[t.length - 1] - t[0]) / 1000;
+  const iv = intervalos(t);
+  return {
+    fotogramas: t.length, duracionSeg, fpsReloj: t.length / duracionSeg,
+    intervaloNormalMs: iv.normal, huecos: iv.huecos, peorHuecoMs: iv.peor,
+  };
+}
+
+/**
+ * Errores reales del decodificador (fotogramas dañados: paquetes perdidos).
+ * Se descartan los avisos del muxer «null» sobre marcas de tiempo no
+ * crecientes, que la Tapo provoca siempre y no dañan ningún fotograma.
+ */
+export function erroresDecodificacion(lineas) {
+  return (lineas || []).filter(l => /^\s*\[(h264|hevc|h265)\s@/i.test(l)).length;
+}
+
+/**
+ * Aviso si la señal trae tan pocos bits por píxel que la imagen tiene que estar
+ * vacía: modo privacidad, lente tapado o escena negra. Medido en la C230 con
+ * el modo privacidad: 3K a 34 kbps (0,0004 bits/píxel/fotograma); una escena
+ * real ronda 0,02. Devuelve el texto del aviso o null.
+ */
+export function avisoImagen(anuncia, llega) {
+  if (!anuncia?.ancho || !anuncia?.alto || !llega?.kbps || !llega?.fpsEfectivo) return null;
+  const bpp = llega.kbps * 1000 / (llega.fpsEfectivo * anuncia.ancho * anuncia.alto);
+  return bpp < 0.003
+    ? `imagen casi vacía (${bpp.toFixed(4)} bits/píxel): ¿modo privacidad activo, lente tapado o escena a oscuras? Las cifras no representan una escena real`
+    : null;
 }
 
 /**
