@@ -23,8 +23,9 @@ echo.
 REM Un mediamtx o un ffmpeg de una sesion anterior se queda con la camara y
 REM con los puertos, y entonces nada funciona sin que se vea por que.
 echo   Cerrando procesos de sesiones anteriores...
-taskkill /IM mediamtx.exe /F >nul 2>&1
-taskkill /IM ffmpeg.exe   /F >nul 2>&1
+REM Solo los de ESTA carpeta: otro programa puede estar usando su propio ffmpeg.
+set "MC_DIR=%~dp0"
+powershell -NoProfile -Command "Get-Process mediamtx,ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($env:MC_DIR, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue" >nul 2>&1
 
 REM Solo los node de ESTE proyecto, para no tumbar otro trabajo que este
 REM abierto. (wmic ya no viene en Windows 11; de ahi el powershell.)

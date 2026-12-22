@@ -86,8 +86,12 @@ const fotosEnUso = () => {
   for (const a of identificaciones?.archivos() ?? []) s.add(a);
   return s;
 };
+// guardarFotos: false reconoce igual, pero no deja ninguna imagen de personas en
+// el disco (las capturas y las grabaciones tienen su propio interruptor).
+const GUARDAR_FOTOS = cfgRostros.activo && cfgRostros.guardarFotos !== false;
+if (cfgRostros.activo && !GUARDAR_FOTOS) log('fotos de caras y cuerpos: no se guardan (rostros.guardarFotos: false)');
 // Recortes de la cara (el «zoom» del rostro), en su propio almacén.
-const caras = cfgRostros.activo ? new Caras({
+const caras = GUARDAR_FOTOS ? new Caras({
   dir: path.join(AQUI, 'caras'),
   ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
   dias: cfgRostros.visitantesDias ?? 14,
@@ -95,7 +99,7 @@ const caras = cfgRostros.activo ? new Caras({
   enUso: fotosEnUso,
 }) : null;
 // Fotos de cuerpo entero (cara + ropa hasta el pantalón), en su propio almacén.
-const cuerpos = cfgRostros.activo ? new Cuerpos({
+const cuerpos = GUARDAR_FOTOS ? new Cuerpos({
   dir: path.join(AQUI, 'cuerpos'),
   ffmpeg: path.join(AQUI, 'ffmpeg.exe'),
   dias: cfgRostros.visitantesDias ?? 14,

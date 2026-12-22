@@ -117,6 +117,9 @@ pathDefaults:
   recordSegmentDuration: 10m
   recordDeleteAfter: 168h
 
+# MoQ viene encendido por defecto y abre los puertos 8892 y 8893. No se usa.
+moq: no
+
 playback: yes
 playbackAddress: :9996
 playbackAllowOrigins: ['*']

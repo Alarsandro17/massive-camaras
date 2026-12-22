@@ -133,3 +133,14 @@ test('pedir host de red sin apiKey: el servicio no arranca y dice por qué', { t
   parar(s);   // arrancó: no puede quedar vivo, o el runner no termina nunca
   assert.fail('el servicio arrancó en 0.0.0.0 sin apiKey');
 });
+
+test('rostros.guardarFotos: false no abre ningún almacén de fotos de personas', async () => {
+  const carpetas = ['caras', 'cuerpos'].map(d => path.join(RAIZ, d));
+  const antes = carpetas.map(d => fs.existsSync(d));      // en una instalación en uso ya existen
+  const s = await arrancar({ rostros: { activo: true, guardarFotos: false, proveedores: ['cpu'],
+    archivo: 'reconocimiento/no-existe.json', historial: 'reconocimiento/no-existe-h.json', visitantes: false } });
+  try {
+    assert.deepEqual(carpetas.map(d => fs.existsSync(d)), antes);
+    assert.match(s.salida(), /fotos de caras y cuerpos: no se guardan/);
+  } finally { parar(s); }
+});

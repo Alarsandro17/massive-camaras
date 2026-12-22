@@ -32,6 +32,16 @@
   789 ms entre fotogramas); ahora llegan parejos, entre 240 y 430 ms. Medido
   con la cámara real.
 
+### Arranque
+- `ARRANCAR-TODO.cmd` solo cierra el ffmpeg y el MediaMTX de su propia carpeta.
+  Antes cerraba todos los de la PC, también los de otros programas.
+
+### Privacidad
+- `rostros.guardarFotos: false` reconoce sin guardar recortes de cara ni de
+  cuerpo. Por defecto sigue guardándolos.
+- `mediamtx.ejemplo.yml`: MoQ apagado. Venía encendido y abría dos puertos a la
+  red. **En una instalación existente hay que añadir `moq: no`** a `mediamtx.yml`.
+
 ### Pruebas
 - `npm test` con `node --test`: envuelve las 9 pruebas existentes sin cambiarlas,
   añade comprobación de sintaxis, pruebas unitarias y de integración de la API,

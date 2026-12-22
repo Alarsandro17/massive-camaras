@@ -41,6 +41,7 @@ Estos dos archivos tienen contraseñas y **no se suben a git**.
 |---|---|---|
 | `rostros.umbralVisitante` | 0.55 | Con 0.60 ya hay duplicados; otras personas llegan como mucho a 0.32 |
 | `rostros.anchoRealMin` | 80 | Cara ≥ 80 px a 1920 de ancho, que es unos 4 m en la cámara de prueba. **Calíbralo en cada cámara**: párate a 4 m y mira el registro con `depurarCalidad: true` |
+| `rostros.guardarFotos` | `true` | Con `false` reconoce igual, pero no guarda recortes de cara ni de cuerpo. Para no guardar **ninguna** imagen, además: `capturas.activo`, `clips.activo` y, en la cámara, `grabar`, los tres en `false` |
 | `rostros.calidad.nitidezMin` | 10 | Con 25 se perdían caras útiles |
 | Decisión | 3 tomas o 2 buenas | Quien sale rápido del cuadro también se identifica |
 
