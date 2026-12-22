@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anchoNativo, a1920, coseno, evaluarHuella, clasificarMuestra, elegirReferencias, resumir, veredicto, OBJETIVOS,
-         comprobarPersona, Decisiones, resumirDesconocidos, enEscena }
+         comprobarPersona, Decisiones, resumirDesconocidos, enEscena, leerCon }
   from '../hil/caras.mjs';
 
 const unit = v => { const n = Math.hypot(...v); return Float32Array.from(v, x => x / n); };
@@ -191,4 +191,23 @@ test('enEscena: no cuenta a quien solo asoma por la parte baja de la imagen', ()
   const cerca = { score: 0.95, caja: { x: 300, y: 151, w: 115, h: 208 } };
   assert.deepEqual(enEscena([pc, lejos], 360), [lejos]);
   assert.deepEqual(enEscena([lejos, cerca], 360), [lejos, cerca], 'dos de pie siguen siendo dos');
+});
+
+// Fase 6: lentes, gorra y mascarilla. Cada cosa se mide y se resume aparte.
+test('resumir no mezcla lo que lleva puesto: la cara tapada va en su propio grupo', () => {
+  const r = resumir([m({}), m({ con: 'mascarilla', reconocida: false }), m({ con: 'mascarilla' }), m({ con: 'gorra', distancia: 5 })]);
+  assert.deepEqual(r.map(x => [x.distancia, x.con, x.fotogramas, x.pctReconocida]),
+    [[3, null, 1, 100], [3, 'mascarilla', 2, 50], [5, 'gorra', 1, 100]]);
+});
+
+test('resumirDesconocidos separa también por lo que lleva puesto', () => {
+  const r = resumirDesconocidos([des({ distancia: 3 }), des({ distancia: 3, con: 'mascarilla' })], [0.363]);
+  assert.deepEqual(r.map(x => x.con), [null, 'mascarilla']);
+});
+
+test('--con solo admite etiquetas conocidas, y se pueden combinar', () => {
+  assert.equal(leerCon(null), null);
+  assert.equal(leerCon('gorra+lentes'), 'gorra+lentes');
+  assert.equal(leerCon('lentes+gorra'), 'gorra+lentes');      // mismo grupo en cualquier orden
+  assert.throws(() => leerCon('mascarila'), /mascarila/);
 });

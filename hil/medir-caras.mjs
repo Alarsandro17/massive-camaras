@@ -14,7 +14,8 @@
 //   3. Resumen con los objetivos (95 % a 3 m, 90 % a 4 m, falsas ≤ 1 %):
 //        node hil/medir-caras.mjs --resumen [--umbral 0.363,0.55]
 //
-// Opciones: --seg N (15 al enrolar, 30 al medir), --cpu.
+// Opciones: --seg N (15 al enrolar, 30 al medir), --cpu,
+//   --con <gorra|lentes|lentes-sol|mascarilla> (o varios con +): qué lleva puesto.
 //
 // DATOS BIOMÉTRICOS: las huellas de referencia quedan en
 // mediciones/referencias.json, solo en esta PC (mediciones/ está fuera de
@@ -31,7 +32,7 @@ import { calidadCara } from '../reconocimiento/calidad.mjs';
 import { reducir } from '../deteccion.mjs';
 import { ocultarClaves } from './rtsp.mjs';
 import { anchoNativo, a1920, evaluarHuella, clasificarMuestra, elegirReferencias, resumir, veredicto,
-         comprobarPersona, Decisiones, resumirDesconocidos, enEscena, MUESTRAS_MIN } from './caras.mjs';
+         comprobarPersona, Decisiones, resumirDesconocidos, enEscena, leerCon, MUESTRAS_MIN } from './caras.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = path.join(RAIZ, 'mediciones');
@@ -64,7 +65,7 @@ function imprimirResumen() {
     for (const r of resumir(xs)) {
       const v = veredicto(r);
       const marca = v.cumple === true ? 'CUMPLE' : v.cumple === false ? 'NO CUMPLE' : '—';
-      console.log(`  ${r.distancia} m  [${r.personas.join(', ')}]  ${r.fotogramas} fot.  cara ${r.pctCara} %  ` +
+      console.log(`  ${r.distancia} m${r.con ? ' con ' + r.con : ''}  [${r.personas.join(', ')}]  ${r.fotogramas} fot.  cara ${r.pctCara} %  ` +
         `ancho ${r.anchoMediana != null ? Math.round(r.anchoMediana) : '—'} px (p10 ${r.anchoP10 != null ? Math.round(r.anchoP10) : '—'}, ` +
         `${r.anchoMediana != null ? Math.round(a1920(r.anchoMediana, anchoImg)) : '—'} a 1920)  calidad ${r.pctCalidad} %  ` +
         `sim ${r.simMediana?.toFixed(3) ?? '—'} (p10 ${r.simP10?.toFixed(3) ?? '—'})  ` +
@@ -77,7 +78,7 @@ function imprimirResumen() {
 
 function imprimirDesconocidos(muestras, umbrales) {
   for (const r of resumirDesconocidos(muestras, umbrales)) {
-    console.log(`  DESCONOCIDOS a ${r.distancia} m  [${r.personas.join(', ')}]  ${r.conCara} con cara de ${r.fotogramas} fot., ${r.decisiones} decisiones` +
+    console.log(`  DESCONOCIDOS a ${r.distancia} m${r.con ? ' con ' + r.con : ''}  [${r.personas.join(', ')}]  ${r.conCara} con cara de ${r.fotogramas} fot., ${r.decisiones} decisiones` +
       `  ancho ${r.anchoMediana ?? '—'} px  parecido mediana ${r.simMediana?.toFixed(3) ?? '—'}, máx. ${r.simMax?.toFixed(3) ?? '—'}${r.otroMax ? ` (con ${r.otroMax})` : ''}, máx. al decidir ${r.decMax?.toFixed(3) ?? '—'}` +
       (r.conCara < MUESTRAS_MIN ? `  ⚠ menos de ${MUESTRAS_MIN} con cara: no alcanza para concluir` : ''));
     for (const u of r.umbrales)
@@ -133,6 +134,8 @@ async function capturar() {
   if (enrolar && desconocido) throw new Error('--enrolar y --desconocido no van juntos');
   const distancia = enrolar ? null : Number(arg('--distancia'));
   if (!enrolar && !(distancia > 0)) throw new Error('--distancia <metros> (o --enrolar)');
+  const con = leerCon(arg('--con'));
+  if (enrolar && con) throw new Error('se enrola con la cara descubierta, sin --con');
   const seg = Number(arg('--seg', enrolar ? 15 : 30));
   const cam = urlCamara();
   const proveedores = bandera('--cpu') ? ['cpu'] : (cfg.proveedores || ['webgpu', 'cpu']);
@@ -153,7 +156,7 @@ async function capturar() {
   console.log(`conectando a ${ocultarClaves(cam.url)}...`);
   for (let i = 0; i < 300 && !lupa.fresco(); i++) await new Promise(r => setTimeout(r, 100));
   if (!lupa.fresco()) { lupa.detener(); throw new Error('la cámara no entrega imagen en 30 s'); }
-  console.log(enrolar ? `ENROLANDO a ${persona}: de frente, quieto, a ~1,5 m, ${seg} s` : `MIDIENDO a ${persona} a ${distancia} m durante ${seg} s`);
+  console.log(enrolar ? `ENROLANDO a ${persona}: de frente, quieto, a ~1,5 m, ${seg} s` : `MIDIENDO a ${persona} a ${distancia} m${con ? ` con ${con}` : ''} durante ${seg} s`);
 
   const dest = Buffer.alloc(LADO * LADO * 3);
   const tomas = [], muestras = [];
@@ -165,7 +168,7 @@ async function capturar() {
     ultimoTs = f.ts;
     const alto = Buffer.from(f.rgb);                       // copia: el hilo escribe encima
     const ps = enEscena(await personas(reducir(alto, cam.ancho, cam.alto, LADO)), VID.h);
-    const m = { fecha: new Date().toISOString(), camara: cam.id, anchoImagen: cam.ancho, persona, distancia, ...(desconocido ? { desconocido } : {}),
+    const m = { fecha: new Date().toISOString(), camara: cam.id, anchoImagen: cam.ancho, persona, distancia, ...(con ? { con } : {}), ...(desconocido ? { desconocido } : {}),
                 personas: ps.length, cara: false, ancho: null, score: null, calidadOk: false, motivos: [],
                 frontal: null, brillo: null, nitidez: null, simPropia: null, simOtro: null, otro: null };
     if (ps.length === 1) {

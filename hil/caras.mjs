@@ -71,8 +71,11 @@ const cuantil = (xs, q) => {
   return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))];
 };
 
+// Por distancia y, dentro de ella, primero sin nada puesto.
+const porGrupo = ([a], [b]) => a.distancia - b.distancia || (a.con ?? '').localeCompare(b.con ?? '');
+
 /**
- * Resumen por distancia. Cada muestra es un fotograma:
+ * Resumen por distancia y por lo que lleva puesto (`con`). Cada muestra es un fotograma:
  *   { distancia, persona, personas, cara, ancho, calidadOk, motivos, simPropia, reconocida, falsa }
  * Los fotogramas con más de una persona se descartan: no se sabe quién es quién.
  * Las tasas son sobre TODOS los fotogramas con la persona, haya cara o no.
@@ -81,17 +84,19 @@ export function resumir(muestras) {
   const grupos = new Map();
   for (const x of muestras) {
     if (x.desconocido) continue;      // aparte: resumirDesconocidos
-    if (!grupos.has(x.distancia)) grupos.set(x.distancia, []);
-    grupos.get(x.distancia).push(x);
+    const k = JSON.stringify([x.distancia, x.con ?? null]);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
   }
-  return [...grupos.entries()].sort((a, b) => a[0] - b[0]).map(([distancia, xs]) => {
+  return [...grupos.values()].sort(porGrupo).map(xs => {
+    const { distancia, con = null } = xs[0];
     const validos = xs.filter(x => x.personas === 1);
     const conCara = validos.filter(x => x.cara);
     const motivos = {};
     for (const x of conCara) for (const mo of x.motivos || []) motivos[mo] = (motivos[mo] || 0) + 1;
     const sims = conCara.map(x => x.simPropia).filter(s => s != null);
     return {
-      distancia,
+      distancia, con,
       personas: [...new Set(validos.map(x => x.persona))],
       fotogramas: validos.length,
       descartadosVarias: xs.length - validos.length,
@@ -171,16 +176,18 @@ export function resumirDesconocidos(muestras, umbrales) {
   const grupos = new Map();
   for (const x of muestras) {
     if (!x.desconocido || x.personas !== 1) continue;
-    if (!grupos.has(x.distancia)) grupos.set(x.distancia, []);
-    grupos.get(x.distancia).push(x);
+    const k = JSON.stringify([x.distancia, x.con ?? null]);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
   }
-  return [...grupos.entries()].sort((a, b) => a[0] - b[0]).map(([distancia, xs]) => {
+  return [...grupos.values()].sort(porGrupo).map(xs => {
+    const { distancia, con = null } = xs[0];
     const conCara = xs.filter(x => x.cara);
     const sims = conCara.map(x => x.simOtro);
     const dec = xs.filter(x => x.decision).map(x => Math.max(...Object.values(x.decision)));
     const peor = conCara.reduce((a, x) => (a && a.simOtro >= x.simOtro ? a : x), null);
     return {
-      distancia,
+      distancia, con,
       personas: [...new Set(xs.map(x => x.persona))],
       fotogramas: xs.length,
       conCara: conCara.length,
@@ -206,4 +213,14 @@ export function resumirDesconocidos(muestras, umbrales) {
  */
 export function enEscena(personas, altoVid) {
   return personas.filter(p => p.caja.y < altoVid * 0.6);
+}
+
+/** Lo que se lleva puesto en la prueba («lentes-sol», «gorra+lentes»…), ordenado. */
+export const PUESTO = ['gorra', 'lentes', 'lentes-sol', 'mascarilla'];
+export function leerCon(texto) {
+  if (!texto) return null;
+  const xs = [...new Set(texto.split('+'))].sort();
+  const mal = xs.find(x => !PUESTO.includes(x));
+  if (mal != null) throw new Error(`--con "${mal}" no existe: ${PUESTO.join(', ')} (o varios con +)`);
+  return xs.join('+');
 }
