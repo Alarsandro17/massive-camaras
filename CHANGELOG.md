@@ -35,8 +35,11 @@
 ### Arranque
 - `ARRANCAR-TODO.cmd` solo cierra el ffmpeg y el MediaMTX de su propia carpeta.
   Antes cerraba todos los de la PC, también los de otros programas.
+- Llama a `.\mediamtx.exe`: así arranca aunque Windows tenga desactivada la
+  búsqueda de programas en la carpeta actual.
 
 ### Privacidad
+- El servidor local del panel escucha solo en esta PC. Antes, en toda la red.
 - `rostros.guardarFotos: false` reconoce sin guardar recortes de cara ni de
   cuerpo. Por defecto sigue guardándolos.
 - `mediamtx.ejemplo.yml`: MoQ apagado. Venía encendido y abría dos puertos a la

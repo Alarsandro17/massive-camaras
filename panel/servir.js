@@ -1,7 +1,7 @@
 // Servidor estatico minimo para desarrollar el panel.
 // En produccion esto no se usa: el panel se sube a Vercel tal cual.
 const http=require('http'), fs=require('fs'), path=require('path');
-const DIR=__dirname, PUERTO=5173;
+const DIR=__dirname, PUERTO=Number(process.env.PANEL_PUERTO)||5173;
 const TIPOS={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
 http.createServer((req,res)=>{
   let p=decodeURIComponent(req.url.split('?')[0]);
@@ -18,4 +18,4 @@ http.createServer((req,res)=>{
     });
     res.end(d);
   });
-}).listen(PUERTO,()=>console.log('panel en http://localhost:'+PUERTO));
+}).listen(PUERTO,'127.0.0.1',()=>console.log('panel en http://localhost:'+PUERTO));

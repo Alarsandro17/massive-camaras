@@ -34,7 +34,7 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter ""name='no
 timeout /t 3 /nobreak >nul
 
 echo   [1/3] Servidor de medios...
-start "MASSIVE - medios"   cmd /k mediamtx.exe
+start "MASSIVE - medios"   cmd /k .\mediamtx.exe
 REM MediaMTX tarda unos segundos en abrir la camara. Sin esta espera el
 REM servicio arranca antes de que haya flujo y se pasa un rato reintentando.
 timeout /t 7 /nobreak >nul

@@ -151,7 +151,9 @@ comprobación de cara (cada 2 s, solo las 8 primeras tomas buenas de cada pista)
 - El ancho mínimo no fue el problema: a 5 m, con la cara más chica, el parecido
   ajeno fue el **más bajo**.
 - La toma de 4 m se repitió porque el vídeo se detuvo hasta 3,7 s; en una revisión
-  posterior estuvo ~25 s congelado, con el ping normal. Causa sin averiguar.
+  posterior estuvo ~25 s congelado. Más tarde se observó un corte en directo: la
+  cámara dejó de enviar datos y perdió 3 de 20 pings (hasta 341 ms), y el router
+  ninguno. Apunta al enlace Wi-Fi de la cámara; falta confirmarlo moviéndola.
 - A 4 m la nitidez fue baja (34-36; 308 a 5 m y 491 a 3 m), también con buena
   señal. A `p1` le pasó igual a 4 m (40) y a `p2` no (320). Causa sin averiguar.
 
