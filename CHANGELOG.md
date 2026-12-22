@@ -32,6 +32,12 @@
   789 ms entre fotogramas); ahora llegan parejos, entre 240 y 430 ms. Medido
   con la cámara real.
 
+### Rendimiento
+- El detector de caras ya no acapara la CPU: ocupaba 16-17 núcleos en vacío.
+  Era una causa de que se cortara el vídeo con la PC cargada.
+- `proveedores` admite `{ "name": "dml", "deviceId": 1 }` para elegir tarjeta
+  gráfica. En una PC con dos, `"dml"` a secas puede usar la integrada.
+
 ### Arranque
 - `ARRANCAR-TODO.cmd` solo cierra el ffmpeg y el MediaMTX de su propia carpeta.
   Antes cerraba todos los de la PC, también los de otros programas.

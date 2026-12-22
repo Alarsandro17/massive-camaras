@@ -153,7 +153,11 @@ comprobación de cara (cada 2 s, solo las 8 primeras tomas buenas de cada pista)
 - La toma de 4 m se repitió porque el vídeo se detuvo hasta 3,7 s; en una revisión
   posterior estuvo ~25 s congelado. Más tarde se observó un corte en directo: la
   cámara dejó de enviar datos y perdió 3 de 20 pings (hasta 341 ms), y el router
-  ninguno. Apunta al enlace Wi-Fi de la cámara; falta confirmarlo moviéndola.
+  ninguno. Con la cámara junto al router siguió cayéndose (5 veces en 15 min), así
+  que el Wi-Fi no era la única causa. En una caída posterior, el registro de
+  MediaMTX mostró que era el servicio quien dejaba de leer: se quedaba sin CPU
+  porque el detector de caras la acaparaba. Corregido; falta ver la cámara en su
+  sitio original durante más tiempo.
 - A 4 m la nitidez fue baja (34-36; 308 a 5 m y 491 a 3 m), también con buena
   señal. A `p1` le pasó igual a 4 m (40) y a `p2` no (320). Causa sin averiguar.
 
@@ -179,6 +183,19 @@ sin repetir; la última, 30 s más):
 | WebGPU (por defecto) | 1280x736 (por defecto) | 1,5 | 544 / 1471 |
 | DirectML | 1280x736 | 2,1 | 429 / 791 |
 | DirectML | 640x640 | 5,1-5,9 | 162 / 321 |
+
+**Con dos tarjetas gráficas** (Intel integrada y RTX 5070), `"dml"` usaba la
+integrada: 209 ms por detección frente a 36 ms en la NVIDIA, con la misma salida
+y otro programa usando las dos. Se elige con `{ "name": "dml", "deviceId": 1 }`.
+El número depende de cada PC. La primera detección tardó 8 s.
+
+| PC en uso, 640x640, 45-55 s | fps | CPU del servicio |
+|---|---|---|
+| Integrada, detector de caras sin límite de hilos | 1,9 | 32 % |
+| NVIDIA, sin límite de hilos | 2,7 | 49 % |
+| NVIDIA, 4 hilos sin giro | 4,7 | 0,5 % |
+
+La carga de los demás programas no fue igual en las tres medidas.
 
 El rastreador está pensado para 5 fps. Todas las pruebas a 5 m se hicieron con
 DirectML a 640. Los valores del ejemplo no se cambian: 1280x736 se eligió para
