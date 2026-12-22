@@ -22,9 +22,10 @@ estimaciones.
 - El banco procesa los 3 fps completos: 60 fotogramas en 20 s, con RT-DETR por
   WebGPU. El 22-dic, con WebGPU, bajó a 1-2 fps (ver «Velocidad»).
 
-## Primera medición con una persona real (22-dic-2026)
+## Primera medición con personas reales (22-dic-2026)
 
-Una persona (`p1`), quieta y de frente, en una sala de casa. Cámara elevada y casi
+Dos personas (`p1` y `p2`), de una en una, en una sala de casa.
+Primero `p1`, quieta y de frente. Cámara elevada y casi
 horizontal. Registro y medición en la misma sesión, unos 40 s por distancia.
 
 | | 3 m | 4 m | 5 m |
@@ -40,14 +41,40 @@ horizontal. Registro y medición en la misma sesión, unos 40 s por distancia.
 | Brillo / nitidez, mediana | 85 / 55 | 67 / 40 | 83 / 683 |
 
 - El ancho medido coincide con la ficha de la cámara (100, 75 y 60 px).
-- **Las identificaciones falsas NO están medidas**: solo había una persona
-  registrada. El objetivo no se da por cumplido.
-- La luz importa: a 4 m, en la zona oscura, salieron más tomas malas que a 5 m,
-  en la cocina iluminada.
+- Las falsas de `p1` no se midieron: cuando se grabó, `p2` aún no estaba registrada.
+- A 4 m, `p1` tuvo 25 tomas «movidas» y `p2` ninguna, con el mismo brillo (67 y
+  70). La luz no lo explica; la causa está sin averiguar.
 - Un registro a oscuras se rechazó entero («poca luz», 16 de 16 fotogramas).
 - La marca de registro era de 1,5 m, pero la cara midió 138 px: por el ancho a
   3 m, la persona estaba a unos 2,2 m.
-- Falta: más personas, caminando, otra luz, otro día y la altura de instalación.
+
+### Segunda persona (`p2`), con `p1` también registrada
+
+| | 3 m | 4 m | 5 m |
+|---|---|---|---|
+| Fotogramas (con cara) | 93 (93) | 86 (86) | 92 (85) |
+| Ancho de la cara, mediana | 105 px | 74 px | 59 px |
+| Calidad buena | 81 | 86 | 54 |
+| Similitud propia, mediana (mínimo) | 0,71 (0,56) | 0,62 (0,55) | 0,49 (0,08) |
+| Similitud con `p1`, máximo | 0,337 | 0,292 | **0,3628** |
+| Reconocida, umbral 0,363 | 93 | 86 | 73 |
+| Reconocida, umbral 0,45 | 93 | 86 | 58 |
+| Reconocida, umbral 0,55 | 93 | 86 | 18 |
+| Confundida con `p1` | 0 | 0 | 0 |
+
+- **0 confusiones en 271 fotogramas**, con todos los umbrales. Son solo dos
+  personas: no basta para dar por medido el objetivo de falsas.
+- A 5 m, `p2` giró la cabeza (31 de 85 caras de perfil). Con las 54 tomas de
+  buena calidad: 54 reconocidas con 0,363, 45 con 0,45 y 17 con 0,55.
+- **0,55 es demasiado alto a 5 m** para `p2`, incluso con buenas tomas.
+- **0,363 queda sin margen:** de perfil, `p2` llegó a 0,3628 con `p1`. Una persona
+  sin registrar con ese parecido estaría al borde de una identificación falsa.
+- Las tomas de perfil son las menos fiables, para reconocer y para confundir.
+
+### Pendiente
+
+- Personas SIN registrar delante de la cámara: es lo que decide el umbral.
+- Más personas, caminando, otra luz, otro día y la altura de instalación.
 
 **Velocidad con vídeo 3K en vivo** (RTX 5070 Laptop, 12 s por opción): DirectML
 2,6 fps, WebGPU 1,25 fps, CPU 0,67 fps. Sin vídeo, los tres rondan los 100 ms por
