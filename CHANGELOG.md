@@ -2,6 +2,14 @@
 
 ## Sin publicar · rama `fase-1-tdd`
 
+### Reconexión de la cámara
+- **La cámara podía quedarse ciega para siempre, marcada «activa».** El lector de
+  vídeo terminaba, pero el servicio esperaba al cierre de sus tuberías, y en
+  Windows la lupa, lanzada en el mismo instante, podía haberlas heredado. Visto
+  en la instalación real el 22-dic-2026: 3,5 min sin analizar, hasta cerrar la
+  lupa a mano. Ahora basta con que el proceso termine (`procesos.mjs`). Vale para
+  la cámara, la lupa, el giro 360 y la transmisión.
+
 ### Seguridad
 - La API escucha solo en `127.0.0.1` por defecto (`host` en la config). Abrirla
   en la red sin `apiKey` impide arrancar el servicio. Antes escuchaba en todas

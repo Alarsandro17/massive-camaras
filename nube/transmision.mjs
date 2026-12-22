@@ -13,6 +13,7 @@
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { alTerminar } from '../procesos.mjs';
 
 export class Transmision {
   /**
@@ -68,7 +69,7 @@ export class Transmision {
       // Sin manejador, un fallo al lanzar ffmpeg tumbaba el proceso entero.
       p.on('error', e => console.log(`[video ${camaraId}] no se pudo lanzar ffmpeg: ${e.message}`));
 
-      p.on('close', code => {
+      alTerminar(p, code => {
         const act = this._emisiones.get(camaraId);
         if (!act || act.parando) return;         // cierre pedido: no reintentar
         console.log(`[video ${camaraId}] cortó (${code}); reintentando en 5 s`);

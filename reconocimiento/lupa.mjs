@@ -39,7 +39,7 @@ const { spawn } = require('node:child_process');
 const tam = w.ancho * w.alto * 3;
 const bufs = [new Uint8Array(w.sab0), new Uint8Array(w.sab1)];
 const est = new Float64Array(w.sabEst);          // [0] cuál, [1] ts (0 = ninguno)
-let ff = null, parando = false, fallos = 0;
+let ff = null, parando = false, fallos = 0, alTerminar;
 function iniciar() {
   if (ff || parando) return;
   ff = spawn(w.ffmpeg, w.args);
@@ -57,7 +57,7 @@ function iniciar() {
   });
   ff.stderr.on('data', d => { err = (err + d).slice(-300); });
   ff.on('error', e => { err = e.message; });
-  ff.on('close', code => {
+  alTerminar(ff, code => {
     ff = null; est[1] = 0;
     if (parando) return;
     fallos++;
@@ -66,7 +66,7 @@ function iniciar() {
   });
 }
 parentPort.on('message', m => { if (m === 'parar') { parando = true; ff?.kill('SIGKILL'); process.exit(0); } });
-iniciar();
+import(w.procesos).then(m => { alTerminar = m.alTerminar; iniciar(); });
 `;
 
 export class Lupa {
@@ -83,6 +83,7 @@ export class Lupa {
     this.bufs = [Buffer.from(sab0), Buffer.from(sab1)];
     this.est = new Float64Array(sabEst);
     const h = this.hilo = new Worker(HILO, { eval: true, workerData: {
+      procesos: new URL('../procesos.mjs', import.meta.url).href,
       ffmpeg: this.ffmpeg, args: argsLupa(this), ancho: this.ancho, alto: this.alto, sab0, sab1, sabEst } });
     h.on('message', m => {
       if (m.vuelta) this.log(`lupa: señal alta de vuelta tras ${m.vuelta} intento(s)`);

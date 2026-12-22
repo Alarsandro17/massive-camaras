@@ -26,6 +26,7 @@ import { Lupa, zonaCabeza, recortar, deLupa } from './reconocimiento/lupa.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
+import { alTerminar } from './procesos.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
 import { soltarIdentidad, revisarContinuidad, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
@@ -214,7 +215,7 @@ function iniciarGiro(padre, hija) {
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
     ff.stderr.on('data', d => { const t = String(d).trim(); if (t) log(hija.id, 'giro 360:', t.slice(0, 110)); });
     ff.on('error', e => log(hija.id, 'giro 360: no se pudo lanzar ffmpeg:', e.message));
-    ff.on('close', () => { if (!g.parando) setTimeout(() => { if (!g.parando) lanzar(); }, 5000); });
+    alTerminar(ff, () => { if (!g.parando) setTimeout(() => { if (!g.parando) lanzar(); }, 5000); });
     g.proc = ff;
   };
   lanzar();
@@ -1217,7 +1218,7 @@ function arrancarCamara(c) {
     });
     ff.on('error', e => log(c.id, 'no se pudo lanzar ffmpeg:', e.message));
 
-    ff.on('close', code => {
+    alTerminar(ff, code => {
       // Si la cámara se ha dado de baja, esto NO es una caída: es que la
       // hemos matado nosotros. Sin esta comprobación el bucle de reintento
       // la resucita cada cinco segundos para siempre.
