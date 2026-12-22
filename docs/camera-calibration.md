@@ -132,9 +132,37 @@ Límites que quedan: si dos personas con el mismo uniforme se tapan y cambian de
 lugar en menos de 0,5 s, el nombre puede pasar de una a otra hasta la siguiente
 comprobación de cara (cada 2 s, solo las 8 primeras tomas buenas de cada pista).
 
+### `d1`, persona sin registrar (registrados: `p1` y `p2`)
+
+| | 5 m | 4 m | 3 m | 4 m, señal trabada |
+|---|---|---|---|---|
+| Fotogramas con cara (calidad buena) | 74 (74) | 59 (55) | 65 (65) | 42 (32) |
+| Ancho de cara | 61 px | 76 px | 101 px | 78 px |
+| Parecido con el registrado más cercano: mediana / máx. | 0,19 / 0,25 | 0,23 / 0,30 | 0,23 / 0,33 | 0,21 / 0,34 |
+| Falsas por fotograma, umbral 0,363 | 0 | 0 | 0 | 0 |
+| Decisiones: falsas / dudas «¿es p1?» / total | 0 / 0 / 37 | 0 / 0 / 28 | 0 / 3 / 32 | 0 / 1 / 18 |
+
+- **0 falsas en 240 fotogramas y 115 decisiones.** Son de una sola persona y muy
+  parecidos entre sí: no equivalen a 115 pruebas independientes ni demuestran
+  que se cumpla el máximo del 1 % en un hotel.
+- Hubo 4 dudas de 115 (parecido de 0,283 a 0,363). El servicio muestra «¿p1?» y
+  no afirma nada. Con umbral 0,4 queda 1 duda, la de la señal trabada; pero
+  `p2` a 5 m bajaría de 88 % a 83 % de fotogramas reconocidos.
+- El ancho mínimo no fue el problema: a 5 m, con la cara más chica, el parecido
+  ajeno fue el **más bajo**.
+- La toma de 4 m se repitió porque el vídeo se detuvo hasta 3,7 s; en una revisión
+  posterior estuvo ~25 s congelado, con el ping normal. Causa sin averiguar.
+- A 4 m la nitidez fue baja (34-36; 308 a 5 m y 491 a 3 m), también con buena
+  señal. A `p1` le pasó igual a 4 m (40) y a `p2` no (320). Causa sin averiguar.
+
+**Lectura:** no hay evidencia para subir ni bajar el umbral de 0,363. Bajar
+`anchoRealMin` a 33 en la C230 no trajo falsas con `p2` ni con `d1`; antes de
+llevarlo a un hotel hacen falta más desconocidos, sobre todo familiares de los
+registrados.
+
 ### Pendiente
 
-- Personas SIN registrar delante de la cámara: es lo que decide el umbral.
+- Más personas SIN registrar (solo se midió a una): es lo que decide el umbral.
 - Más personas caminando sin detenerse, otra luz, otro día y la altura de instalación.
 
 **Velocidad con vídeo 3K en vivo** (RTX 5070 Laptop, 12 s por opción): DirectML
