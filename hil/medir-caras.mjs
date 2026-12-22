@@ -64,7 +64,7 @@ function imprimirResumen() {
         `ancho ${r.anchoMediana != null ? Math.round(r.anchoMediana) : '—'} px (p10 ${r.anchoP10 != null ? Math.round(r.anchoP10) : '—'}, ` +
         `${r.anchoMediana != null ? Math.round(a1920(r.anchoMediana, anchoImg)) : '—'} a 1920)  calidad ${r.pctCalidad} %  ` +
         `sim ${r.simMediana?.toFixed(3) ?? '—'} (p10 ${r.simP10?.toFixed(3) ?? '—'})  ` +
-        `reconocida ${r.pctReconocida} %  falsas ${r.pctFalsa} %  → ${marca}: ${v.nota}` +
+        `reconocida ${r.pctReconocida} %  falsas ${r.falsasMedidas ? r.pctFalsa + ' %' : 'sin medir'}  → ${marca}: ${v.nota}` +
         (r.anchoMediana != null && r.anchoMediana < corte ? `  ⚠ el servicio la corta (anchoRealMin)` : '') +
         (Object.keys(r.motivos).length ? `\n        motivos de mala calidad: ${JSON.stringify(r.motivos)}` : ''));
     }
@@ -187,8 +187,8 @@ async function capturar() {
   } else {
     fs.appendFileSync(MUESTRAS, muestras.map(x => JSON.stringify(x)).join('\n') + '\n');
     console.log(`\n${muestras.length} fotogramas guardados en ${path.relative(RAIZ, MUESTRAS)}.`);
-    const r = resumir(muestras)[0];
-    console.log(`Esta toma: cara ${r.pctCara} %, ancho ${r.anchoMediana} px, reconocida ${r.pctReconocida} % (umbral ${umbral}), falsas ${r.pctFalsa} %. ${veredicto(r).nota}`);
+    const r = resumir(muestras.map(x => ({ ...x, ...clasificarMuestra(x.simPropia, x.simOtro, umbral) })))[0];
+    console.log(`Esta toma: cara ${r.pctCara} %, ancho ${r.anchoMediana} px, reconocida ${r.pctReconocida} % (umbral ${umbral}). ${veredicto(r).nota}`);
   }
 }
 const med = xs => { const s = [...xs].sort((a, b) => a - b); return s[s.length >> 1] ?? NaN; };

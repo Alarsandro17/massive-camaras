@@ -20,7 +20,39 @@ estimaciones.
   `-use_wallclock_as_timestamps` había fotogramas de hasta 789 ms y ráfagas
   de 9 ms (`pruebas/lupa.test.mjs`).
 - El banco procesa los 3 fps completos: 60 fotogramas en 20 s, con RT-DETR por
-  WebGPU.
+  WebGPU. El 22-dic, con WebGPU, bajó a 1-2 fps (ver «Velocidad»).
+
+## Primera medición con una persona real (22-dic-2026)
+
+Una persona (`p1`), quieta y de frente, en una sala de casa. Cámara elevada y casi
+horizontal. Registro y medición en la misma sesión, unos 40 s por distancia.
+
+| | 3 m | 4 m | 5 m |
+|---|---|---|---|
+| Fotogramas | 93 | 91 | 90 |
+| Cara detectada | 100 % | 100 % | 100 % |
+| Ancho de la cara, mediana (p10) | 99 px (98) | 71 px (69) | 56 px (55) |
+| Equivalente a 1920 | 66 | 47 | 37 |
+| Calidad buena | 90,3 % | 72,5 % | 100 % |
+| Similitud, mediana (mínimo) | 0,80 (0,70) | 0,68 (0,52) | 0,63 (0,51) |
+| Reconocida, umbral 0,363 | 100 % | 100 % | 100 % |
+| Reconocida, umbral 0,55 | 100 % | 97,8 % | 96,7 % |
+| Brillo / nitidez, mediana | 85 / 55 | 67 / 40 | 83 / 683 |
+
+- El ancho medido coincide con la ficha de la cámara (100, 75 y 60 px).
+- **Las identificaciones falsas NO están medidas**: solo había una persona
+  registrada. El objetivo no se da por cumplido.
+- La luz importa: a 4 m, en la zona oscura, salieron más tomas malas que a 5 m,
+  en la cocina iluminada.
+- Un registro a oscuras se rechazó entero («poca luz», 16 de 16 fotogramas).
+- La marca de registro era de 1,5 m, pero la cara midió 138 px: por el ancho a
+  3 m, la persona estaba a unos 2,2 m.
+- Falta: más personas, caminando, otra luz, otro día y la altura de instalación.
+
+**Velocidad con vídeo 3K en vivo** (RTX 5070 Laptop, 12 s por opción): DirectML
+2,6 fps, WebGPU 1,25 fps, CPU 0,67 fps. Sin vídeo, los tres rondan los 100 ms por
+imagen. Estas mediciones usaron DirectML. El servicio usa WebGPU por defecto:
+hay que compararlo ahí antes de cambiarlo.
 
 ## ⚠ Hallazgo: el corte de distancia del servicio
 

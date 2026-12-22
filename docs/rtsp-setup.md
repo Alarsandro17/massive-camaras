@@ -7,9 +7,9 @@ sin personas). Falta medir con gente en movimiento (Fase 3).
 
 | Dato | Valor |
 |---|---|
-| IP | `192.168.18.150` (Wi-Fi 2.4 GHz, red Teddy2.4Ghz). Fijarla en el router para que no cambie. |
+| IP | `192.168.18.171` desde el 22-dic-2026; antes `.150` (Wi-Fi 2.4 GHz, red Teddy2.4Ghz). **Ya cambió una vez**: reservarla en el router. |
 | Puertos | 554 (RTSP) y 2020 (ONVIF) abiertos |
-| Alta | `rtsp://<cuenta-camara>:<clave>@192.168.18.150:554/stream1` |
+| Alta | `rtsp://<cuenta-camara>:<clave>@192.168.18.171:554/stream1` |
 | Baja | `…/stream2` |
 | Cuenta | La "Cuenta de la cámara" de la app Tapo (Ajustes avanzados), no la cuenta Tapo. Sin ella: `401 Unauthorized`. |
 | Ping desde la PC (cable, misma red) | 30/30, media 12 ms, máximo 175 ms (picos típicos del Wi-Fi) |
@@ -76,7 +76,7 @@ Una sola conexión a la cámara, la de MediaMTX. El resto lee de MediaMTX:
 ```jsonc
 {
   "id": "c230",
-  "rtspCamara":   "rtsp://<cuenta>:<clave>@192.168.18.150:554/stream1",
+  "rtspCamara":   "rtsp://<cuenta>:<clave>@192.168.18.171:554/stream1",
   "rtsp":         "rtsp://localhost:8554/c230",
   "rtspAnalisis": "rtsp://localhost:8554/c230",
   "ancho": 640, "alto": 360, "fps": 5,

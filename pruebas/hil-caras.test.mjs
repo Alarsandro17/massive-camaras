@@ -103,3 +103,18 @@ test('clasificarMuestra: la misma medición con otro umbral, sin volver a grabar
   assert.deepEqual(clasificarMuestra(0.30, 0.40, 0.363), { reconocida: false, falsa: true });
   assert.deepEqual(clasificarMuestra(null, null, 0.363), { reconocida: false, falsa: false });   // sin cara
 });
+
+// Medido el 22-dic-2026 con UNA sola persona enrolada: el resumen decía
+// «CUMPLE, 0 % falsas» sin haber con quién confundirla.
+test('resumir: sin otra persona enrolada, las falsas quedan como NO medidas', () => {
+  assert.equal(resumir([m({ simOtro: null })])[0].falsasMedidas, false);
+  assert.equal(resumir([m({ simOtro: 0.2 })])[0].falsasMedidas, true);
+});
+
+test('veredicto: no da por cumplido el objetivo si las falsas no se midieron', () => {
+  const v = veredicto({ distancia: 3, pctReconocida: 100, pctFalsa: 0, falsasMedidas: false, fotogramas: 93 });
+  assert.equal(v.cumple, null);
+  assert.match(v.nota, /falsas sin medir/);
+  // pero si ni siquiera reconoce lo suficiente, ya no cumple
+  assert.equal(veredicto({ distancia: 3, pctReconocida: 80, pctFalsa: 0, falsasMedidas: false, fotogramas: 93 }).cumple, false);
+});

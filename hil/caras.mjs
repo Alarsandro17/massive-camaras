@@ -100,6 +100,7 @@ export function resumir(muestras) {
       simP10: cuantil(sims, 0.1),
       pctReconocida: pct(validos.filter(x => x.reconocida).length, validos.length),
       pctFalsa: pct(validos.filter(x => x.falsa).length, validos.length),
+      falsasMedidas: conCara.some(x => x.simOtro != null),   // ¿había otra persona con quien confundirla?
       motivos,
     };
   });
@@ -113,6 +114,8 @@ export function veredicto(r) {
   const objetivo = OBJETIVOS[r.distancia];
   if (objetivo == null)
     return { cumple: null, nota: falsasOk ? 'sin objetivo de reconocimiento' : `FALSAS ${r.pctFalsa} % > ${OBJETIVOS.falsasMax} %` };
+  if (r.falsasMedidas === false && r.pctReconocida >= objetivo)
+    return { cumple: null, nota: `${r.pctReconocida} % reconocida (objetivo ${objetivo} %), falsas sin medir: falta enrolar a otra persona` };
   const cumple = r.pctReconocida >= objetivo && falsasOk;
   return { cumple, nota: `${r.pctReconocida} % reconocida (objetivo ${objetivo} %), ${r.pctFalsa} % falsas (máx. ${OBJETIVOS.falsasMax} %)` };
 }
