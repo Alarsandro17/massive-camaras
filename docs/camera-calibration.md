@@ -111,6 +111,17 @@ apagados, y `segMemoria` 0 para que cada pasada empiece de cero. ~5 fps.
 - De espaldas o de perfil no se le puso nombre, que es lo correcto.
 - Solo `p1`, una luz y una ropa. No mide falsas identificaciones.
 
+### Instalación real, `p1` caminando (22-dic-2026, 17:23)
+
+Servicio instalado (NVIDIA, 5 fps), cámara en su sitio, una sola pasada:
+
+- Nombre correcto con parecido **0,68** y caras de **53-56 px reales** (~5 m por
+  el ancho; la distancia no se midió con cinta).
+- Nombre a los ~1,4 s de verse la primera cara y ~7 s desde que se detectó a la
+  persona: las 11 primeras miradas salieron «sin cara». No se sabe si por ir de
+  espaldas, de perfil o por poca luz (no se guardan fotos).
+- Es una pasada de una persona: no basta para dar por cumplido el objetivo a 5 m.
+
 **Fallos encontrados en el servicio:**
 1. *Corregido.* El rastreador recuerda ~10 s a quien pierde (`segPerdido` 2 +
    `segMemoria` 8) y lo une por la ropa; la identidad se conservaba sin volver a
