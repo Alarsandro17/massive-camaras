@@ -2,6 +2,16 @@
 
 ## Sin publicar · rama `fase-1-tdd`
 
+### Supabase
+- **Un hotel podía leer los conteos por hora de otro** (`conteos_hora` se saltaba
+  la seguridad por filas) y un usuario del panel podía cambiar cualquier dato de
+  su cámara. Corregido en `nube/01-esquema.sql`; se puede volver a ejecutar sobre
+  una base existente. `nube/comprobar-seguridad.sql` lo verifica.
+- Dos hoteles ya pueden tener una cámara con el mismo id. **En bases creadas antes**
+  la clave de `camaras` sigue siendo solo `id`: no cambia sola.
+- `nube/conectar.mjs` guarda la conexión sin editar archivos; `panel/config.local.js`
+  permite que cada instalación use su propio proyecto.
+
 ### Arranque y registro
 - `ARRANQUE-AUTOMATICO.ps1`: el sistema arranca solo al iniciar sesión, con las
   ventanas minimizadas. No necesita administrador; `-Quitar` lo deshace.

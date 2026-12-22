@@ -29,3 +29,19 @@ test('el panel responde en esta PC y no en la dirección de red', async t => {
     assert.equal(await conecta(ip, puerto), false, `el panel escucha en ${ip}`);
   } finally { p.removeAllListeners('exit'); p.kill(); }
 });
+
+// Cada instalación puede usar su propio Supabase sin tocar index.html, que es
+// el mismo para todos: panel/config.local.js, fuera de git.
+test('config.local.js cambia el Supabase del panel; sin él, queda el de siempre', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const html = readFileSync(path.join(PANEL, 'index.html'), 'utf8');
+  const iLocal = html.indexOf('<script src="config.local.js"></script>');
+  const iCfg = html.indexOf('const SUPABASE_URL');
+  assert.ok(iLocal > 0 && iLocal < iCfg, 'config.local.js se carga antes');
+  const bloque = html.slice(iCfg, html.indexOf('</script>', iCfg)) + '\n;[SUPABASE_URL, SUPABASE_ANON]';
+  const con = w => [...vm.runInNewContext(bloque, { window: w })];
+  assert.deepEqual(con({ MASSIVE_PANEL: { supabaseUrl: 'https://mio.supabase.co', supabaseAnon: 'sb_publishable_x' } }),
+    ['https://mio.supabase.co', 'sb_publishable_x']);
+  assert.match(con({})[0], /^https:\/\/\w+\.supabase\.co$/);
+});

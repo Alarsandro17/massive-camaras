@@ -45,6 +45,16 @@ El servicio guarda su registro en `registros/servicio-AAAA-MM-DD.log` (14 días;
 fotos ni huellas y con las claves tapadas, pero **lleva los nombres de las
 personas reconocidas**: no lo compartas.
 
+## Conectar con Supabase (opcional)
+1. En el SQL Editor de tu proyecto, ejecuta `nube/01-esquema.sql` y después
+   `nube/comprobar-seguridad.sql` (tiene que decir `SEGURIDAD OK`).
+2. En la PC del hotel: `node nube/conectar.mjs https://xxxx.supabase.co` y pega
+   la clave secreta. Se guarda solo en `servicio.config.json`.
+3. El panel: `panel/config.local.js` (ver `panel/LEEME.md`).
+
+A la nube van conteos, estado de la cámara y el nombre de quien cruza si se
+reconoció. Nunca fotos ni huellas.
+
 ## Ajustes de reconocimiento (medidos, ver `TAREAS.md`)
 
 | Ajuste | Valor | Por qué |

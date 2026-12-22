@@ -29,7 +29,7 @@ create index if not exists perfiles_hotel_idx on public.perfiles(hotel_id);
 
 -- ---------------------------------------------------------------- cámaras
 create table if not exists public.camaras (
-  id            text primary key,                    -- ej. 'lobby', lo pone el aparato
+  id            text not null,                       -- ej. 'lobby', lo pone el aparato
   hotel_id      uuid not null references public.hoteles(id) on delete cascade,
   nombre        text not null,
   ubicacion     text,
@@ -60,7 +60,9 @@ create table if not exists public.camaras (
   video_estado       text not null default 'parado'
                      check (video_estado in ('parado','arrancando','emitiendo','error')),
 
-  creado        timestamptz not null default now()
+  creado        timestamptz not null default now(),
+  -- Con el hotel dentro de la clave: dos hoteles pueden tener su 'lobby'.
+  primary key (hotel_id, id)
 );
 create index if not exists camaras_hotel_idx on public.camaras(hotel_id);
 
@@ -95,7 +97,9 @@ create index if not exists eventos_camara_ts_idx on public.eventos(camara_id, ts
 -- ------------------------------------------------- agregado por hora
 -- Postgres agrega mucho más barato que el cliente. Esta vista alimenta los
 -- informes de aforo por franja horaria, que es lo que el hotel quiere ver.
-create or replace view public.conteos_hora as
+-- security_invoker: sin esto la vista lee como su dueño, se salta la seguridad
+-- por filas y un hotel vería los conteos de los demás.
+create or replace view public.conteos_hora with (security_invoker = true) as
 select
   hotel_id,
   camara_id,
@@ -121,55 +125,78 @@ create or replace function public.mi_hotel()
 returns uuid
 language sql stable security definer set search_path = public
 as $$ select hotel_id from public.perfiles where usuario_id = auth.uid() $$;
+revoke execute on function public.mi_hotel() from public, anon;
+grant  execute on function public.mi_hotel() to authenticated;
 
 drop policy if exists "ver mi hotel" on public.hoteles;
 create policy "ver mi hotel" on public.hoteles
-  for select using (id = public.mi_hotel());
+  for select to authenticated using (id = (select public.mi_hotel()));
 
 drop policy if exists "ver mi perfil" on public.perfiles;
 create policy "ver mi perfil" on public.perfiles
-  for select using (usuario_id = auth.uid());
+  for select to authenticated using (usuario_id = (select auth.uid()));
 
 drop policy if exists "ver camaras de mi hotel" on public.camaras;
 create policy "ver camaras de mi hotel" on public.camaras
-  for select using (hotel_id = public.mi_hotel());
+  for select to authenticated using (hotel_id = (select public.mi_hotel()));
 
 -- El dashboard SOLO puede tocar los campos de solicitud de video.
 -- Los contadores y el estado los escribe el aparato con la service key.
 drop policy if exists "pedir video en mi hotel" on public.camaras;
 create policy "pedir video en mi hotel" on public.camaras
-  for update using (hotel_id = public.mi_hotel())
-  with check (hotel_id = public.mi_hotel());
+  for update to authenticated using (hotel_id = (select public.mi_hotel()))
+  with check (hotel_id = (select public.mi_hotel()));
 
 drop policy if exists "ver eventos de mi hotel" on public.eventos;
 create policy "ver eventos de mi hotel" on public.eventos
-  for select using (hotel_id = public.mi_hotel());
+  for select to authenticated using (hotel_id = (select public.mi_hotel()));
 
 -- Nadie inserta eventos con la anon key: solo el aparato, que usa service key
 -- y por tanto salta RLS. No hace falta ninguna política de insert.
 
+-- ---------------------------------------------------------------- permisos
+-- Las políticas dicen qué FILAS; esto dice qué tablas y columnas. Se empieza
+-- de cero porque Supabase puede dar permisos de más a las tablas nuevas.
+revoke all on public.hoteles, public.perfiles, public.camaras, public.eventos,
+              public.conteos_hora from public, anon, authenticated;
+grant select on public.hoteles, public.perfiles, public.camaras, public.eventos,
+                public.conteos_hora to authenticated;
+-- La política deja cambiar la fila de su cámara; solo estas dos columnas.
+grant update (video_solicitado, video_hasta) on public.camaras to authenticated;
+-- El aparato.
+grant select, insert, update, delete on public.hoteles, public.perfiles, public.camaras,
+                                        public.eventos to service_role;
+grant select on public.conteos_hora to service_role;
+grant usage, select on sequence public.eventos_id_seq to service_role;
+
 -- ===========================================================================
 -- REALTIME · qué se emite en vivo al dashboard
 -- ===========================================================================
-alter publication supabase_realtime add table public.eventos;
-alter publication supabase_realtime add table public.camaras;
+do $$
+declare t text;
+begin
+  foreach t in array array['eventos', 'camaras'] loop
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
 
 -- Realtime necesita la fila completa para poder filtrarla por RLS.
 alter table public.eventos replica identity full;
 alter table public.camaras replica identity full;
 
 -- ===========================================================================
--- DATOS DE PRUEBA · ejecuta esto solo la primera vez
+-- PRIMER HOTEL · cambia el nombre. La cámara la da de alta el aparato solo.
+-- El id tiene que ser el de supabase.hotelId en servicio.config.json.
 -- ===========================================================================
 insert into public.hoteles (id, nombre)
-values ('11111111-1111-1111-1111-111111111111', 'Hotel Plaza')
-on conflict (id) do nothing;
-
-insert into public.camaras (id, hotel_id, nombre, ubicacion)
-values ('lobby', '11111111-1111-1111-1111-111111111111', 'Lobby principal', 'Planta baja')
+values ('11111111-1111-1111-1111-111111111111', 'Hotel de prueba')
 on conflict (id) do nothing;
 
 -- Tras crear tu usuario en Authentication, enlázalo a este hotel:
 --
 --   insert into public.perfiles (usuario_id, hotel_id, rol)
---   values ('<pega-aquí-tu-user-id>', '11111111-1111-1111-1111-111111111111', 'admin');
+--   select id, '11111111-1111-1111-1111-111111111111', 'admin'
+--   from auth.users where email = '<tu-correo>';

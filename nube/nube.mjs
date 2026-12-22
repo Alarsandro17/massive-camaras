@@ -33,6 +33,11 @@ export class Nube {
     };
   }
 
+  /** Esta cámara de ESTE hotel: otro hotel puede tener una con el mismo id. */
+  _camara(id) {
+    return `camaras?id=eq.${encodeURIComponent(id)}&hotel_id=eq.${encodeURIComponent(this.hotelId)}`;
+  }
+
   async _peticion(ruta, op = {}) {
     const r = await fetch(this.url + '/rest/v1/' + ruta, {
       ...op,
@@ -47,7 +52,7 @@ export class Nube {
   async latido(camaraId, est) {
     if (!this.activa) return;
     try {
-      await this._peticion(`camaras?id=eq.${encodeURIComponent(camaraId)}`, {
+      await this._peticion(this._camara(camaraId), {
         method: 'PATCH',
         headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
@@ -150,7 +155,7 @@ export class Nube {
   async estadoVideo(camaraId, estado, url = null) {
     if (!this.activa) return;
     try {
-      await this._peticion(`camaras?id=eq.${encodeURIComponent(camaraId)}`, {
+      await this._peticion(this._camara(camaraId), {
         method: 'PATCH',
         headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({ video_estado: estado, video_url: url }),
@@ -182,7 +187,7 @@ export class Nube {
     if (!this.activa) return;
     try {
       await this._peticion(
-        `camaras?id=eq.${encodeURIComponent(camaraId)}&hotel_id=eq.${this.hotelId}`,
+        this._camara(camaraId),
         { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
     } catch (e) { this.ultimoError = e.message; }
   }

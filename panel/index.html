@@ -15,9 +15,11 @@
   según el usuario que ha iniciado sesión. La service key NUNCA debe aparecer
   en este archivo: esa vive solo en el aparato del hotel.
 -->
+<!-- Opcional y fuera de git: el Supabase de esta instalación (ver LEEME.md). -->
+<script src="config.local.js"></script>
 <script>
-  const SUPABASE_URL  = 'https://bisuyurjkqccamizpkbr.supabase.co';
-  const SUPABASE_ANON = 'sb_publishable_eQutwDxbV83fay8cikrnpA_WCScI-cD';
+  const SUPABASE_URL  = window.MASSIVE_PANEL?.supabaseUrl  || 'https://bisuyurjkqccamizpkbr.supabase.co';
+  const SUPABASE_ANON = window.MASSIVE_PANEL?.supabaseAnon || 'sb_publishable_eQutwDxbV83fay8cikrnpA_WCScI-cD';
 
   // Servidor de medios para el video en vivo.
   //

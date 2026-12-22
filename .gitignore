@@ -15,6 +15,7 @@ ffmpeg-*/
 servicio.config.json
 mediamtx.yml
 *.local.json
+*.local.js
 *.key
 *.pem
 *.crt

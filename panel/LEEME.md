@@ -11,6 +11,13 @@ const SUPABASE_URL  = 'https://xxxxx.supabase.co';
 const SUPABASE_ANON = 'eyJ...';   // la anon public, NUNCA la service_role
 ```
 
+Para que una instalación use otro proyecto sin tocar ese archivo, crea
+`config.local.js` aquí al lado (no se sube a git):
+
+```js
+window.MASSIVE_PANEL = { supabaseUrl: 'https://xxxxx.supabase.co', supabaseAnon: 'sb_publishable_...' };
+```
+
 La anon key es pública por diseño; lo que protege los datos es el RLS del
 esquema, que filtra por hotel según quién inició sesión.
 
