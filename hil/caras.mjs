@@ -35,14 +35,16 @@ const mejor = (h, tomas) => Math.max(...tomas.map(r => coseno(h, r)));
  */
 export function evaluarHuella(huella, persona, refs, umbral) {
   const simPropia = refs[persona]?.length ? mejor(huella, refs[persona]) : null;
+  const sims = {};
+  if (simPropia != null) sims[persona] = simPropia;
   let otro = null, simOtro = -1;
   for (const [id, tomas] of Object.entries(refs)) {
     if (id === persona || !tomas.length) continue;
-    const s = mejor(huella, tomas);
+    const s = sims[id] = mejor(huella, tomas);
     if (s > simOtro) { simOtro = s; otro = id; }
   }
   if (otro === null) simOtro = null;
-  return { simPropia, simOtro, otro, ...clasificarMuestra(simPropia, simOtro, umbral) };
+  return { simPropia, simOtro, otro, sims, ...clasificarMuestra(simPropia, simOtro, umbral) };
 }
 
 /** Reconocida / falsa / ninguna con un umbral dado (null = sin cara o sin referencia). */

@@ -71,6 +71,26 @@ horizontal. Registro y medición en la misma sesión, unos 40 s por distancia.
   sin registrar con ese parecido estaría al borde de una identificación falsa.
 - Las tomas de perfil son las menos fiables, para reconocer y para confundir.
 
+### `p2` a 5 m, tres rondas
+
+Mismo registro cercano y umbral indicado; en las rondas 2 y 3, quieta y de frente.
+
+| | Ronda 1 | Ronda 2 | Ronda 3 |
+|---|---|---|---|
+| Fotogramas (calidad buena) | 92 (54) | 88 (88) | 88 (88) |
+| Ancho, tomas buenas de frente | 62 px | **54 px** | 60 px |
+| Similitud, tomas buenas de frente | 0,55 | **0,44** | 0,55 |
+| Reconocida, 0,363 / 0,4 / 0,45 | 73 / 72 / 58 | 75 / 62 / 30 | 88 / 88 / 88 |
+| Confundida con `p1` | 0 | 0 | 0 |
+
+- En total, a 5 m: 236 de 268 fotogramas con 0,363 (88 %).
+- La ronda peor es la de la cara más chica. Por el ancho a 3 m, `p2` estaba más
+  cerca de 6 m que de 5. Para `p2`, unos 55-60 px parecen el límite; `p1` se
+  reconoció bien con 56. Son pocas rondas: es un indicio, no una regla.
+- **Registrar también desde 3 m no ayudó** (ronda 3, mismos fotogramas): solo el
+  registro cercano, 88 de 88; solo el de 3 m, 80; los dos juntos, 88. Se borró.
+- Total de `p2`: **0 confusiones con `p1` en 447 fotogramas**.
+
 ### Pendiente
 
 - Personas SIN registrar delante de la cámara: es lo que decide el umbral.

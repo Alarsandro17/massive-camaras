@@ -166,7 +166,8 @@ async function capturar() {
         if (enrolar) tomas.push({ huella, calidad: q, score: cara.score });
         else {
           const e = evaluarHuella(huella, persona, refsF, umbral);
-          Object.assign(m, { simPropia: +e.simPropia.toFixed(4), simOtro: e.simOtro == null ? null : +e.simOtro.toFixed(4), otro: e.otro });
+          Object.assign(m, { simPropia: +e.simPropia.toFixed(4), simOtro: e.simOtro == null ? null : +e.simOtro.toFixed(4), otro: e.otro,
+                             sims: Object.fromEntries(Object.entries(e.sims).map(([k, v]) => [k, +v.toFixed(4)])) });
         }
       }
     }

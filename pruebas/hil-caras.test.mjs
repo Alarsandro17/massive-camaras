@@ -118,3 +118,10 @@ test('veredicto: no da por cumplido el objetivo si las falsas no se midieron', (
   // pero si ni siquiera reconoce lo suficiente, ya no cumple
   assert.equal(veredicto({ distancia: 3, pctReconocida: 80, pctFalsa: 0, falsasMedidas: false, fotogramas: 93 }).cumple, false);
 });
+
+test('evaluarHuella: da el parecido con CADA registro, para comparar registros con una sola toma', () => {
+  const refs = { ana: [unit([1, 0, 0])], beto: [unit([0, 1, 0]), unit([0, 0, 1])], vacio: [] };
+  const { sims } = evaluarHuella(unit([0.6, 0, 0.8]), 'ana', refs, 0.363);
+  assert.deepEqual(Object.keys(sims), ['ana', 'beto']);
+  assert.ok(Math.abs(sims.ana - 0.6) < 1e-6 && Math.abs(sims.beto - 0.8) < 1e-6);
+});
