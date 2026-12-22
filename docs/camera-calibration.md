@@ -167,8 +167,20 @@ registrados.
 
 **Velocidad con vídeo 3K en vivo** (RTX 5070 Laptop, 12 s por opción): DirectML
 2,6 fps, WebGPU 1,25 fps, CPU 0,67 fps. Sin vídeo, los tres rondan los 100 ms por
-imagen. Estas mediciones usaron DirectML. El servicio usa WebGPU por defecto:
-hay que compararlo ahí antes de cambiarlo.
+imagen. Estas mediciones usaron DirectML.
+
+**En el servicio completo**, con la C230 en vivo y la misma PC (15 s por opción,
+sin repetir; la última, 30 s más):
+
+| `proveedores` | `deteccion.tam` | fps | ms entre fotogramas, mediana / p95 |
+|---|---|---|---|
+| WebGPU (por defecto) | 1280x736 (por defecto) | 1,5 | 544 / 1471 |
+| DirectML | 1280x736 | 2,1 | 429 / 791 |
+| DirectML | 640x640 | 5,1-5,9 | 162 / 321 |
+
+El rastreador está pensado para 5 fps. Todas las pruebas a 5 m se hicieron con
+DirectML a 640. Los valores del ejemplo no se cambian: 1280x736 se eligió para
+otra cámara y otra PC, y falta comparar cuánta gente lejana detecta cada tamaño.
 
 ## ⚠ Hallazgo: el corte de distancia del servicio
 
