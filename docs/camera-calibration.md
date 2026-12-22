@@ -91,10 +91,39 @@ Mismo registro cercano y umbral indicado; en las rondas 2 y 3, quieta y de frent
   registro cercano, 88 de 88; solo el de 3 m, 80; los dos juntos, 88. Se borró.
 - Total de `p2`: **0 confusiones con `p1` en 447 fotogramas**.
 
+### Servicio completo, `p1` entrando a ~5 m y caminando hacia la cámara
+
+MediaMTX + `servicio.mjs` en una copia de prueba: `anchoRealMin` 33 (49,5 px
+reales a 2880), umbral 0,363 sin cambios, DirectML, visitantes, capturas y clips
+apagados, y `segMemoria` 0 para que cada pasada empiece de cero. ~5 fps.
+
+| Pasada | Ancho de cara al decidir | Similitud al decidir | Desde que aparece hasta el nombre | Comprobaciones siguientes |
+|---|---|---|---|---|
+| 1 | 54-57 px | 0,72 | 1,8 s | 2 de 2 `p1` (mín. 0,52) |
+| 2 | 52-55 px | 0,60 | 1,7 s | 3 de 3 `p1` (mín. 0,61) |
+| 3 | 55-56 px | 0,58 | 1,7 s | 3 de 3 `p1` (mín. 0,78) |
+| 4 | 56-57 px | 0,61 | 2,2 s | 4 de 4 `p1` (mín. 0,66) |
+
+- **4 de 4 pasadas reconocidas al fondo**, antes de acercarse. Con el corte
+  actual (120 px reales) ninguna de esas caras se habría mirado.
+- Se detuvo un momento al entrar, así que la decisión es con la persona casi
+  quieta; las comprobaciones siguientes son caminando.
+- De espaldas o de perfil no se le puso nombre, que es lo correcto.
+- Solo `p1`, una luz y una ropa. No mide falsas identificaciones.
+
+**Fallos encontrados en el servicio (sin corregir):**
+1. El rastreador recuerda ~10 s a quien pierde (`segPerdido` 2 + `segMemoria`
+   8) y lo une por la ropa. La identidad se conserva **sin volver a mirar la
+   cara**: dos personas con el mismo uniforme podrían intercambiarla.
+2. En ese caso el nombre desaparece del visor: `identidades` se borra al perder
+   la pista y no se repone, aunque `ident` siga puesto.
+3. Si el servicio arranca antes que MediaMTX, la cámara tarda ~80 s en
+   recuperarse (`vigilarRutas` pasa cada 60 s).
+
 ### Pendiente
 
 - Personas SIN registrar delante de la cámara: es lo que decide el umbral.
-- Más personas, caminando, otra luz, otro día y la altura de instalación.
+- Más personas caminando sin detenerse, otra luz, otro día y la altura de instalación.
 
 **Velocidad con vídeo 3K en vivo** (RTX 5070 Laptop, 12 s por opción): DirectML
 2,6 fps, WebGPU 1,25 fps, CPU 0,67 fps. Sin vídeo, los tres rondan los 100 ms por
