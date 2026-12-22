@@ -144,3 +144,11 @@ test('rostros.guardarFotos: false no abre ningún almacén de fotos de personas'
     assert.match(s.salida(), /fotos de caras y cuerpos: no se guardan/);
   } finally { parar(s); }
 });
+
+test('un proveedor con opciones ({ name, deviceId }) se nombra bien en el registro', async () => {
+  const s = await arrancar({ proveedores: [{ name: 'cpu' }] });
+  try {
+    for (let i = 0; i < 100 && !/modelo cargado/.test(s.salida()); i++) await new Promise(ok => setTimeout(ok, 200));
+    assert.match(s.salida(), /modelo cargado con cpu en/);
+  } finally { parar(s); }
+});

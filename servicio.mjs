@@ -354,14 +354,16 @@ async function cargarModelo() {
   const t0 = Date.now();
   // WebGPU es ~6x más rápido que CPU aquí (53 ms frente a 290 ms medidos).
   // Si no está disponible, cae a CPU: más lento pero funciona igual.
+  // Cada uno puede ser un nombre o { name: 'dml', deviceId: 1 } para elegir tarjeta.
   for (const ep of cfg.proveedores || ['webgpu', 'cpu']) {
+    const nombre = ep.name ? ep.name + (ep.deviceId != null ? ` (tarjeta ${ep.deviceId})` : '') : ep;
     try {
       sesion = await ort.InferenceSession.create(path.join(AQUI, cfg.modelo), {
         executionProviders: [ep], graphOptimizationLevel: 'all',
       });
-      log(`modelo cargado con ${ep} en ${Date.now() - t0} ms`);
+      log(`modelo cargado con ${nombre} en ${Date.now() - t0} ms`);
       return ep;
-    } catch (e) { log(`proveedor ${ep} no disponible: ${String(e.message).slice(0, 70)}`); }
+    } catch (e) { log(`proveedor ${nombre} no disponible: ${String(e.message).slice(0, 70)}`); }
   }
   throw new Error('ningún proveedor de ejecución pudo cargar el modelo');
 }

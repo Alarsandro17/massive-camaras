@@ -69,6 +69,10 @@ export class Rostros {
         try {
           return await ort.InferenceSession.create(path.join(this.dir, archivo), {
             executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3,
+            // Por defecto ONNX Runtime usa todos los hilos y los deja girando en
+            // vacío entre pasadas: 17 núcleos de 24 ocupados (medido 22-dic-2026)
+            // y el doble de lento. Así, 0,1 núcleos y la misma salida.
+            intraOpNumThreads: 4, extra: { session: { intra_op: { allow_spinning: '0' } } },
           });
         } catch { /* probamos el siguiente proveedor */ }
       }
