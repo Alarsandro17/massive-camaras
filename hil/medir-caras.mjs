@@ -9,6 +9,8 @@
 //        node hil/medir-caras.mjs --camara c230 --persona ana --enrolar
 //   2. Medir (en la marca del suelo, mirando a la cámara, 30 s):
 //        node hil/medir-caras.mjs --camara c230 --persona ana --distancia 3
+//      Persona SIN registrar (todo parecido por encima del umbral es falso):
+//        node hil/medir-caras.mjs --camara c230 --persona d1 --desconocido --distancia 5
 //   3. Resumen con los objetivos (95 % a 3 m, 90 % a 4 m, falsas ≤ 1 %):
 //        node hil/medir-caras.mjs --resumen [--umbral 0.363,0.55]
 //
@@ -28,7 +30,8 @@ import { Rostros } from '../reconocimiento/rostros.mjs';
 import { calidadCara } from '../reconocimiento/calidad.mjs';
 import { reducir } from '../deteccion.mjs';
 import { ocultarClaves } from './rtsp.mjs';
-import { anchoNativo, a1920, evaluarHuella, clasificarMuestra, elegirReferencias, resumir, veredicto } from './caras.mjs';
+import { anchoNativo, a1920, evaluarHuella, clasificarMuestra, elegirReferencias, resumir, veredicto,
+         comprobarPersona, Decisiones, resumirDesconocidos, enEscena, MUESTRAS_MIN } from './caras.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = path.join(RAIZ, 'mediciones');
@@ -53,6 +56,7 @@ function imprimirResumen() {
   const anchoImg = todas[0]?.anchoImagen || 2880;
   const corte = (cfgR.anchoRealMin ?? 80) * anchoImg / 1920;
   console.log(`${todas.length} fotogramas de ${new Set(todas.map(x => x.persona)).size} persona(s).`);
+  imprimirDesconocidos(todas, umbrales);
   console.log(`Corte actual del servicio: anchoRealMin ${cfgR.anchoRealMin ?? 80} → caras < ${Math.round(corte)} px reales a ${anchoImg} no se identifican.\n`);
   for (const u of umbrales) {
     console.log(`── umbral ${u}`);
@@ -68,6 +72,16 @@ function imprimirResumen() {
         (r.anchoMediana != null && r.anchoMediana < corte ? `  ⚠ el servicio la corta (anchoRealMin)` : '') +
         (Object.keys(r.motivos).length ? `\n        motivos de mala calidad: ${JSON.stringify(r.motivos)}` : ''));
     }
+  }
+}
+
+function imprimirDesconocidos(muestras, umbrales) {
+  for (const r of resumirDesconocidos(muestras, umbrales)) {
+    console.log(`  DESCONOCIDOS a ${r.distancia} m  [${r.personas.join(', ')}]  ${r.conCara} con cara de ${r.fotogramas} fot., ${r.decisiones} decisiones` +
+      `  ancho ${r.anchoMediana ?? '—'} px  parecido mediana ${r.simMediana?.toFixed(3) ?? '—'}, máx. ${r.simMax?.toFixed(3) ?? '—'}${r.otroMax ? ` (con ${r.otroMax})` : ''}, máx. al decidir ${r.decMax?.toFixed(3) ?? '—'}` +
+      (r.conCara < MUESTRAS_MIN ? `  ⚠ menos de ${MUESTRAS_MIN} con cara: no alcanza para concluir` : ''));
+    for (const u of r.umbrales)
+      console.log(`     umbral ${u.umbral}: ${u.falsas} fotogramas falsos (${u.pctFalsas ?? '—'} %) · al decidir: ${u.decFalsas} falsas, ${u.decDudas} dudas «¿es X?»`);
   }
 }
 
@@ -115,6 +129,8 @@ async function capturar() {
   const persona = arg('--persona');
   if (!persona || !/^[\w-]{1,30}$/.test(persona)) throw new Error('--persona <alias> (letras, números, - o _; no uses nombres reales)');
   const enrolar = bandera('--enrolar');
+  const desconocido = bandera('--desconocido');
+  if (enrolar && desconocido) throw new Error('--enrolar y --desconocido no van juntos');
   const distancia = enrolar ? null : Number(arg('--distancia'));
   if (!enrolar && !(distancia > 0)) throw new Error('--distancia <metros> (o --enrolar)');
   const seg = Number(arg('--seg', enrolar ? 15 : 30));
@@ -124,7 +140,8 @@ async function capturar() {
 
   const refs = leerJSON(REFS, {});
   const refsF = Object.fromEntries(Object.entries(refs).map(([k, v]) => [k, v.map(h => Float32Array.from(h))]));
-  if (!enrolar && !refsF[persona]) throw new Error(`"${persona}" no está enrolada: primero --enrolar`);
+  if (!enrolar) comprobarPersona(persona, refsF, { desconocido });
+  const decisiones = new Decisiones(refsF);
 
   console.log(`cargando modelos (${proveedores.join(', ')})...`);
   const personas = await detectorPersonas(proveedores);
@@ -147,8 +164,8 @@ async function capturar() {
     if (!f || f.ts === ultimoTs) { await new Promise(r => setTimeout(r, 30)); continue; }
     ultimoTs = f.ts;
     const alto = Buffer.from(f.rgb);                       // copia: el hilo escribe encima
-    const ps = await personas(reducir(alto, cam.ancho, cam.alto, LADO));
-    const m = { fecha: new Date().toISOString(), camara: cam.id, anchoImagen: cam.ancho, persona, distancia,
+    const ps = enEscena(await personas(reducir(alto, cam.ancho, cam.alto, LADO)), VID.h);
+    const m = { fecha: new Date().toISOString(), camara: cam.id, anchoImagen: cam.ancho, persona, distancia, ...(desconocido ? { desconocido } : {}),
                 personas: ps.length, cara: false, ancho: null, score: null, calidadOk: false, motivos: [],
                 frontal: null, brillo: null, nitidez: null, simPropia: null, simOtro: null, otro: null };
     if (ps.length === 1) {
@@ -166,14 +183,17 @@ async function capturar() {
         if (enrolar) tomas.push({ huella, calidad: q, score: cara.score });
         else {
           const e = evaluarHuella(huella, persona, refsF, umbral);
-          Object.assign(m, { simPropia: +e.simPropia.toFixed(4), simOtro: e.simOtro == null ? null : +e.simOtro.toFixed(4), otro: e.otro,
+          const dec = decisiones.toma(huella, q.ok);
+          if (dec) m.decision = Object.fromEntries(Object.entries(dec).map(([k, v]) => [k, +v.toFixed(4)]));
+          Object.assign(m, { simPropia: e.simPropia == null ? null : +e.simPropia.toFixed(4), simOtro: e.simOtro == null ? null : +e.simOtro.toFixed(4), otro: e.otro,
                              sims: Object.fromEntries(Object.entries(e.sims).map(([k, v]) => [k, +v.toFixed(4)])) });
         }
       }
     }
     muestras.push(m);
     console.log(`  ${m.personas} pers. · ${m.cara ? `cara ${Math.round(m.ancho)} px, ${m.calidadOk ? 'buena' : m.motivos.join('/')}` : 'sin cara'}` +
-                (m.simPropia != null ? ` · sim ${m.simPropia.toFixed(3)}${m.otro ? ` (otro ${m.simOtro.toFixed(3)})` : ''}` : ''));
+                (m.simPropia != null ? ` · sim ${m.simPropia.toFixed(3)}${m.otro ? ` (otro ${m.simOtro.toFixed(3)})` : ''}`
+                  : m.simOtro != null ? ` · se parece a ${m.otro} ${m.simOtro.toFixed(3)}` : ''));
   }
   lupa.detener();
   if (!muestras.length) throw new Error('no llegó ningún fotograma durante la medición');
@@ -188,6 +208,7 @@ async function capturar() {
   } else {
     fs.appendFileSync(MUESTRAS, muestras.map(x => JSON.stringify(x)).join('\n') + '\n');
     console.log(`\n${muestras.length} fotogramas guardados en ${path.relative(RAIZ, MUESTRAS)}.`);
+    if (desconocido) return imprimirDesconocidos(muestras, [umbral, 0.4, 0.45, 0.5, 0.55]);
     const r = resumir(muestras.map(x => ({ ...x, ...clasificarMuestra(x.simPropia, x.simOtro, umbral) })))[0];
     console.log(`Esta toma: cara ${r.pctCara} %, ancho ${r.anchoMediana} px, reconocida ${r.pctReconocida} % (umbral ${umbral}). ${veredicto(r).nota}`);
   }

@@ -80,6 +80,7 @@ const cuantil = (xs, q) => {
 export function resumir(muestras) {
   const grupos = new Map();
   for (const x of muestras) {
+    if (x.desconocido) continue;      // aparte: resumirDesconocidos
     if (!grupos.has(x.distancia)) grupos.set(x.distancia, []);
     grupos.get(x.distancia).push(x);
   }
@@ -120,4 +121,89 @@ export function veredicto(r) {
     return { cumple: null, nota: `${r.pctReconocida} % reconocida (objetivo ${objetivo} %), falsas sin medir: falta enrolar a otra persona` };
   const cumple = r.pctReconocida >= objetivo && falsasOk;
   return { cumple, nota: `${r.pctReconocida} % reconocida (objetivo ${objetivo} %), ${r.pctFalsa} % falsas (máx. ${OBJETIVOS.falsasMax} %)` };
+}
+
+// ------------------------------------------------ personas SIN registrar
+
+/** Cuánto por debajo del umbral el servicio pregunta «¿es X?» (rostros.margenDuda). */
+export const MARGEN_DUDA = 0.08;
+
+/** Antes de medir: que el alias y los registros tengan sentido para esta prueba. */
+export function comprobarPersona(persona, refs, { desconocido = false } = {}) {
+  const esta = !!refs[persona]?.length;
+  if (!desconocido) {
+    if (!esta) throw new Error(`"${persona}" no está enrolada: primero --enrolar (o --desconocido si no debe estarlo)`);
+    return;
+  }
+  if (esta) throw new Error(`"${persona}" ya está registrada: un desconocido necesita otro alias`);
+  if (!Object.values(refs).some(t => t.length)) throw new Error('no hay nadie registrado con quien confundir a un desconocido');
+}
+
+/**
+ * Agrupa tomas como identificarPista en servicio.mjs: decide con 2 buenas o 3
+ * en total, sobre el promedio de las buenas (o de todas, si ninguna lo es).
+ * No reproduce su límite de 3 s ni su descarte de tomas incoherentes.
+ */
+export class Decisiones {
+  constructor(refs) { this.refs = refs; this.tomas = []; }
+
+  /** @returns {object|null} parecido con cada registrado al decidir; null si aún no decide */
+  toma(huella, buena) {
+    this.tomas.push({ huella, buena });
+    const buenas = this.tomas.filter(t => t.buena);
+    if (buenas.length < 2 && this.tomas.length < 3) return null;
+    const usar = buenas.length ? buenas : this.tomas;
+    this.tomas = [];
+    const h = new Float32Array(huella.length);
+    for (const t of usar) for (let i = 0; i < h.length; i++) h[i] += t.huella[i];
+    const n = Math.hypot(...h) || 1;
+    for (let i = 0; i < h.length; i++) h[i] /= n;
+    return evaluarHuella(h, null, this.refs, 0).sims;
+  }
+}
+
+/**
+ * Personas sin registrar, por distancia. Aquí todo parecido por encima del
+ * umbral es una identificación FALSA. Las tasas son sobre los fotogramas CON
+ * cara: contar los demás disimularía las falsas.
+ */
+export function resumirDesconocidos(muestras, umbrales) {
+  const grupos = new Map();
+  for (const x of muestras) {
+    if (!x.desconocido || x.personas !== 1) continue;
+    if (!grupos.has(x.distancia)) grupos.set(x.distancia, []);
+    grupos.get(x.distancia).push(x);
+  }
+  return [...grupos.entries()].sort((a, b) => a[0] - b[0]).map(([distancia, xs]) => {
+    const conCara = xs.filter(x => x.cara);
+    const sims = conCara.map(x => x.simOtro);
+    const dec = xs.filter(x => x.decision).map(x => Math.max(...Object.values(x.decision)));
+    const peor = conCara.reduce((a, x) => (a && a.simOtro >= x.simOtro ? a : x), null);
+    return {
+      distancia,
+      personas: [...new Set(xs.map(x => x.persona))],
+      fotogramas: xs.length,
+      conCara: conCara.length,
+      anchoMediana: cuantil(conCara.map(x => x.ancho), 0.5),
+      simMediana: cuantil(sims, 0.5),
+      simMax: peor?.simOtro ?? null,
+      otroMax: peor?.otro ?? null,
+      decisiones: dec.length,
+      decMax: dec.length ? Math.max(...dec) : null,
+      umbrales: umbrales.map(umbral => {
+        const falsas = sims.filter(s => s >= umbral).length;
+        return { umbral, falsas, pctFalsas: pct(falsas, conCara.length),
+                 decFalsas: dec.filter(s => s >= umbral).length,
+                 decDudas: dec.filter(s => s < umbral && s >= umbral - MARGEN_DUDA).length };
+      }),
+    };
+  });
+}
+
+/**
+ * Quita a quien solo asoma por la parte baja de la imagen (cabeza por debajo del
+ * 60 % del alto): quien maneja la PC junto a la cámara, no quien está en la marca.
+ */
+export function enEscena(personas, altoVid) {
+  return personas.filter(p => p.caja.y < altoVid * 0.6);
 }

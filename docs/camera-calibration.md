@@ -203,6 +203,24 @@ dos personas se descartan.
 
 Repetir el enrolamiento y las 3 distancias con cada persona.
 
+### Personas sin registrar
+
+Es la prueba que decide el umbral: aquí todo parecido por encima del umbral es
+una identificación **falsa**. La persona **no se enrola**; tiene que haber al
+menos otra registrada con quien confundirla. Se mide a 5, 4 y 3 m:
+
+```powershell
+npm run medir:caras -- --camara c230 --persona d1 --desconocido --distancia 5
+```
+
+Da las falsas por fotograma y **al decidir**, que es lo que hace el servicio:
+promedia 2 tomas buenas (o 3 en total). También cuenta las dudas «¿es X?», hasta
+0,08 por debajo del umbral. De la persona no se guarda huella ni imagen, solo
+los parecidos y las medidas de la cara.
+
+La herramienta no cuenta a quien asoma por el 40 % inferior de la imagen (quien
+maneja la PC junto a la cámara).
+
 ## Resultados
 
 ```powershell

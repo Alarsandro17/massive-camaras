@@ -18,7 +18,8 @@ viven en `pruebas/*.test.mjs`.
 | `pruebas/api-servicio.test.mjs` | integración | Arranca `servicio.mjs` con una config temporal (sin cámaras ni nube) y le habla por HTTP. |
 | `pruebas/lupa.test.mjs` | unitaria | Orden de ffmpeg de la lupa: reloj de llegada como marca de tiempo (la Tapo manda marcas que saltan atrás). |
 | `pruebas/hil-rtsp.test.mjs` | unitaria | Cuentas de la medición RTSP: huecos por reloj, errores reales del decodificador, imagen vacía. |
-| `pruebas/hil-caras.test.mjs` | unitaria | Cuentas del banco de caras: ancho real, reconocida / falsa / desconocida, resumen y veredicto contra los objetivos. |
+| `pruebas/hil-caras.test.mjs` | unitaria | Cuentas del banco de caras: ancho real, reconocida / falsa / desconocida, personas sin registrar, resumen y veredicto contra los objetivos. |
+| `pruebas/continuidad.test.mjs` | unitaria | La identidad no se hereda por la ropa al perder el seguimiento, con el rastreador real. |
 | `pruebas/umbral-registrados.test.mjs` | unitaria | Riesgo del umbral de personas registradas. Dos pruebas `todo` hasta calibrar con la C230. |
 
 `todo` = se ejecuta y se informa, pero no rompe `npm test`. Se usa solo para
@@ -47,6 +48,7 @@ Caras por distancia (3, 4 y 5 m), con personas que consienten: protocolo complet
 ```powershell
 npm run medir:caras -- --camara c230 --persona ana --enrolar
 npm run medir:caras -- --camara c230 --persona ana --distancia 3
+npm run medir:caras -- --camara c230 --persona d1 --desconocido --distancia 5   # sin registrar
 npm run medir:caras -- --resumen
 ```
 
