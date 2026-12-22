@@ -28,6 +28,7 @@ import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -482,6 +483,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   const ropa = rc ? descriptorRopa(rc.rgb, rc.ancho, rc.alto, rc.caja) : null;
   let porRopa = false;
 
+  // Quién era esta pista antes de retirarle el nombre (ver continuidad.mjs).
+  const previo = est.previo.get(pista.id);
   let r = null, hallado = null;
   if (registro?.tamano) {
     const mejor = registro.candidato(h);
@@ -531,10 +534,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
       }
     }
     // Misma pista que ya era un visitante: sin otro candidato, sigue siéndolo.
-    const previo = est.previo?.get(pista.id);
-    if (previo) est.previo.delete(pista.id);
-    if (!hallado && previo) {
-      const v = visitantes.items.get(previo);
+    // Solo si nunca se le perdió de vista: si no, puede ser otra persona.
+    if (!hallado && previo?.tipo === 'visitante' && !previo.perdida) {
+      const v = visitantes.items.get(previo.id);
       if (v) {
         let sim = -1; for (const x of v.huellas) sim = Math.max(sim, coseno(h, x));
         hallado = { visitante: v, similitud: +sim.toFixed(4) }; porRopa = true;
@@ -583,6 +585,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     mismaVisita = !!hallado && v.veces === vecesAntes;
   }
 
+  if (r.tipo !== 'visitante') mismaVisita = esMismaVisita(previo, r);
+
   // Una entrada de historial por visita, no una cada vez que el rastreador
   // reencuentra a la misma persona (medido: 59 seguidas del mismo visitante).
   const item = mismaVisita
@@ -603,11 +607,12 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   r.caraTam = cara.caja.w;
   r.ultMejora = Date.now();
   est.ident.set(pista.id, r);
+  est.previo.delete(pista.id);
   // La etiqueta que el panel pone sobre la caja en vivo.
   est.identidades.set(pista.id, r.tipo === 'pendiente' ? `¿${r.nombre}?` : r.nombre);
 
   if (r.tipo === 'pendiente') {
-    emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre,
+    if (!mismaVisita) emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre,
              persona: r.id, personaNombre: r.nombre, similitud: r.similitud });
     log(`${c.id}: ¿es ${r.nombre}? (${r.similitud}, umbral ${umbral}) · por confirmar`);
   } else if (r.tipo === 'persona') {
@@ -649,13 +654,11 @@ async function mejorarToma(est, c, p, r, carasFrame) {
   const s = coseno(h, promedio(r.tomas));
   if (s < umbral) {
     log(`${c.id}: la pista #${p.id} ya no parece ${r.nombre} (${s.toFixed(2)}); se vuelve a identificar`);
-    est.ident.delete(p.id);
-    est.identidades.delete(p.id);
     // Se recuerda quién era: si al volver a mirar la cara no apunta a OTRO
     // conocido, sigue siendo el mismo (el rastreador no la perdió; solo
     // cambió la cara, p. ej. la primera toma era de perfil). Antes nacía un
     // visitante nuevo de la misma pista (160 → 161).
-    if (r.tipo === 'visitante') (est.previo ??= new Map()).set(p.id, r.id);
+    soltarIdentidad(est, p.id);
     return;
   }
   r.tomas.push(h);
@@ -925,6 +928,7 @@ function arrancarCamara(c) {
     // Quién es cada pista (persona, duda o visitante). Se decide una vez.
     ident: new Map(),
     muestras: new Map(),   // tomas reunidas por pista hasta decidir quién es
+    previo: new Map(),     // quién era una pista a la que se le retiró el nombre
     nFrame: 0,
     rgbUltimo: null,       // último frame crudo, para dar de alta desde la API
     // Señal alta solo para las caras (ver reconocimiento/lupa.mjs).
@@ -1000,6 +1004,9 @@ function arrancarCamara(c) {
           }
 
           const pistas = est.tracker.actualizar(dets, dt);
+          // A quien se dejó de ver se le retira el nombre hasta verle la cara.
+          for (const x of revisarContinuidad(est, pistas))
+            log(`${c.id}: pista #${x.pista} se perdió de vista; ${x.nombre} se confirma otra vez por la cara`);
           // Las pistas que el sistema da por personas. El rastreador
           // conserva otras más flojas para no perder a quien pasa tras un
           // obstáculo, pero esas no son gente: ni se cuentan, ni disparan
@@ -1059,9 +1066,10 @@ function arrancarCamara(c) {
           emitirPistas(c.id, c.ancho || 640, c.alto || 360, pistas,
                        est.identidades, c.umbral ?? 0.5);
           if (est.identidades.size) {
-            const vivas = new Set(pistas.map(p => p.id));
+            // El nombre dura lo que dura la identidad: si se borrara al dejar de
+            // verse un instante, la pista volvería identificada pero sin nombre.
             for (const k of est.identidades.keys())
-              if (!vivas.has(k)) est.identidades.delete(k);
+              if (!est.ident.has(k)) est.identidades.delete(k);
           }
 
           // --- caras: a menos fps que el conteo -------------------------
@@ -1125,11 +1133,11 @@ function arrancarCamara(c) {
           // todo (ni activas ni en su memoria de oclusiones). Mientras sigan
           // ahí, quien pasa tras una columna vuelve con la misma identidad.
           // (También si solo quedan tomas: cada una guarda dos imágenes de 1,2 MB.)
-          if (est.ident.size || est.muestras.size) {
+          if (est.ident.size || est.muestras.size || est.previo.size) {
             const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
             for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
-            if (est.previo) for (const k of est.previo.keys()) if (!vivas.has(k)) est.previo.delete(k);
             for (const k of est.muestras.keys()) if (!vivas.has(k)) est.muestras.delete(k);
+            for (const k of est.previo.keys()) if (!vivas.has(k)) est.previo.delete(k);
           }
 
           for (const cr of cruces) {
@@ -1211,6 +1219,7 @@ function arrancarCamara(c) {
 
       est.estado = 'caida';
       est.fallos++;
+      est.tracker.interrumpir();   // al volver puede haber otra persona en el mismo sitio
       // UN evento por caída, no uno por intento: antes, una noche sin cámara
       // eran miles de «camara_caida» que echaban del histórico (tope 5000)
       // a los cruces de verdad, y se mandaban todos a la nube y a los webhooks.

@@ -111,14 +111,26 @@ apagados, y `segMemoria` 0 para que cada pasada empiece de cero. ~5 fps.
 - De espaldas o de perfil no se le puso nombre, que es lo correcto.
 - Solo `p1`, una luz y una ropa. No mide falsas identificaciones.
 
-**Fallos encontrados en el servicio (sin corregir):**
-1. El rastreador recuerda ~10 s a quien pierde (`segPerdido` 2 + `segMemoria`
-   8) y lo une por la ropa. La identidad se conserva **sin volver a mirar la
-   cara**: dos personas con el mismo uniforme podrían intercambiarla.
-2. En ese caso el nombre desaparece del visor: `identidades` se borra al perder
-   la pista y no se repone, aunque `ident` siga puesto.
-3. Si el servicio arranca antes que MediaMTX, la cámara tarda ~80 s en
-   recuperarse (`vigilarRutas` pasa cada 60 s).
+**Fallos encontrados en el servicio:**
+1. *Corregido.* El rastreador recuerda ~10 s a quien pierde (`segPerdido` 2 +
+   `segMemoria` 8) y lo une por la ropa; la identidad se conservaba sin volver a
+   mirar la cara. Ver `reconocimiento/continuidad.mjs`.
+2. *Corregido.* El nombre desaparecía del visor aunque la identidad siguiera.
+3. Sin corregir. Si el servicio arranca antes que MediaMTX, la cámara tarda ~80 s
+   en recuperarse (`vigilarRutas` pasa cada 60 s).
+
+Comparación de los dos servicios, antes y después del arreglo, sobre el mismo
+vídeo sintético (figura dibujada con uniforme y caras de personas que no existen):
+
+| La segunda persona, mismo uniforme | Antes | Después |
+|---|---|---|
+| Muestra la cara (0,15 de parecido) | Se corrige a los 2-3 s | Sin nombre desde el principio |
+| Pasa con la cara movida y cruza la línea | **`salida · EMPLEADO-A`** | `salida`, sin nombre |
+| Vuelve el empleado de verdad | Reconocido, entrada repetida | Reconocido, sin repetir |
+
+Límites que quedan: si dos personas con el mismo uniforme se tapan y cambian de
+lugar en menos de 0,5 s, el nombre puede pasar de una a otra hasta la siguiente
+comprobación de cara (cada 2 s, solo las 8 primeras tomas buenas de cada pista).
 
 ### Pendiente
 

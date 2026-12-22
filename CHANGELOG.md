@@ -13,6 +13,20 @@
   `origenesPanel` en `servicio.config.json`.
 
 ### Reconocimiento
+- **La identidad ya no se hereda por la ropa.** Si se deja de ver a alguien 0,5 s
+  o más, o se corta la cámara, se le retira el nombre hasta que la cara lo
+  confirme. Antes, otra persona con el mismo uniforme quedaba anotada con el
+  nombre de la anterior si no mostraba bien la cara. El conteo no cambia: la
+  pista sigue siendo la misma.
+  - Se nota en que el nombre tarda unos 2 s en volver tras una oclusión, y en
+    que un cruce hecho en ese rato queda sin nombre.
+  - Si la cara confirma a la misma persona, no se repite en el historial ni se
+    vuelve a avisar de una duda.
+  - A los visitantes ya no se les conserva el número por ser la misma pista tras
+    perderlos; sus otras reglas de ropa y lugar no se han tocado.
+  - Reiniciar el conteo ya no reutiliza números de pista (la siguiente persona
+    recibía la identidad de la anterior).
+- El nombre ya no desaparece del visor tras un parpadeo del detector.
 - Lupa: lee la señal alta con `-use_wallclock_as_timestamps 1`. Con las marcas
   de tiempo de la Tapo C230, el filtro `fps=3` entregaba a tirones (hasta
   789 ms entre fotogramas); ahora llegan parejos, entre 240 y 430 ms. Medido

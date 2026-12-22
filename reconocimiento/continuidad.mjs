@@ -1,0 +1,47 @@
+// La identidad no sobrevive a una pérdida de seguimiento.
+//
+// El rastreador reencuentra por la ropa a quien vuelve tras taparse o salir un
+// momento. Sirve para contar (no inventa una persona nueva), pero no dice QUIÉN
+// es: dos empleados con el mismo uniforme comparten número de pista. Por eso,
+// cuando el rastreador marca una pista como `reaparecida`, su nombre se retira
+// y solo vuelve si la cara lo confirma.
+//
+// `est` es el estado de una cámara en servicio.mjs: ident, identidades,
+// muestras y previo, todos Map por número de pista.
+
+/**
+ * Retira la identidad de una pista y recuerda quién era en `est.previo`.
+ * @param {boolean} op.perdida  true si se dejó de ver a la persona. Entonces lo
+ *   recordado NO sirve para ponerle nombre, solo para no repetir el historial.
+ * @returns {object|null} la identidad retirada
+ */
+export function soltarIdentidad(est, id, { perdida = false } = {}) {
+  const r = est.ident.get(id);
+  // «nada»: se le olvidó a mano desde el panel. Salir y volver no lo deshace.
+  if (r?.tipo === 'nada') return null;
+  est.ident.delete(id);
+  est.identidades.delete(id);
+  est.muestras.delete(id);      // eran tomas de quien estaba antes
+  if (r?.id) est.previo.set(id, { tipo: r.tipo, id: r.id, perdida });
+  else if (perdida && est.previo.has(id)) est.previo.get(id).perdida = true;
+  return r?.id ? r : null;
+}
+
+/**
+ * Llamar en cada fotograma, justo después de actualizar el rastreador.
+ * @returns {Array<{pista:number, nombre:string}>} a quién se le retiró el nombre
+ */
+export function revisarContinuidad(est, pistas) {
+  const retiradas = [];
+  for (const p of pistas) {
+    if (!p.reaparecida) continue;
+    const r = soltarIdentidad(est, p.id, { perdida: true });
+    if (r) retiradas.push({ pista: p.id, nombre: r.nombre });
+  }
+  return retiradas;
+}
+
+/** ¿La cara confirmó a la misma persona de antes? Entonces es la misma visita. */
+export function mismaVisita(previo, r) {
+  return !!previo && previo.id === r.id && previo.tipo === r.tipo;
+}

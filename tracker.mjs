@@ -87,6 +87,10 @@ export function suprimirDuplicados(dets, { iouMax = 0.5, contencionMax = 0.8 } =
  */
 const pies = c => ({ x: c.x + c.w / 2, y: c.y + c.h });
 
+// Segundos sin verse a partir de los cuales una pista deja de mostrarse y, si
+// vuelve, sale marcada como `reaparecida` (ver reconocimiento/continuidad.mjs).
+const SEG_VISTA = 0.5;
+
 /** Emparejamiento voraz por IoU: suficiente y mucho más simple que Hungarian. */
 function emparejar(pistas, dets, iouMin) {
   const pares = [];
@@ -167,6 +171,7 @@ export class Tracker {
       p.caja = { ...p.caja, x: p.caja.x + p.vx * dt, y: p.caja.y + p.vy * dt };
       p.sinVer += dt;
       p.edad = (p.edad ?? 0) + dt;
+      p.reaparecida = false;
     }
 
     const altas = dets.filter(d => d.score >= this.alto);
@@ -230,6 +235,8 @@ export class Tracker {
         vuelto.caja = { ...d.caja };
         vuelto.score = d.score;
         vuelto.sinVer = 0;
+        vuelto.reaparecida = true;
+        vuelto.cortada = false;
         vuelto.aciertos++;
         vuelto.confirmada = true;
         vuelto.ropa = mezclar(vuelto.ropa, d.ropa);
@@ -267,7 +274,7 @@ export class Tracker {
     for (const m of this.memoria) m.enMemoria += dt;
     this.memoria = this.memoria.filter(m => m.enMemoria <= this.segMemoria);
 
-    const salida = this.pistas.filter(p => p.confirmada && p.sinVer < 0.5);
+    const salida = this.pistas.filter(p => p.confirmada && p.sinVer < SEG_VISTA);
     this.objetos = 0;
     for (const p of salida) { p.objeto = this._esObjeto(p); if (p.objeto) this.objetos++; }
     return salida;
@@ -346,6 +353,11 @@ export class Tracker {
     // Media móvil: una detección suelta que roza el umbral no cambia el juicio.
     p.scoreMed = p.scoreMed == null ? d.score : p.scoreMed * 0.85 + d.score * 0.15;
     p.aciertos++;
+    // Se dejó de ver un rato: el número de pista sigue, pero puede ser otra
+    // persona. Se descuenta dt para que un equipo lento, que tarda más de
+    // SEG_VISTA entre fotogramas seguidos, no cuente como pérdida.
+    p.reaparecida = !!p.cortada || p.sinVer - dt >= SEG_VISTA;
+    p.cortada = false;
     p.sinVer = 0;
     if (p.aciertos >= this.minAciertos) p.confirmada = true;
     // Promedio móvil: un frame a contraluz no debe reescribir la referencia.
@@ -354,8 +366,16 @@ export class Tracker {
     if (p.estela.length > 40) p.estela.shift();
   }
 
+  /**
+   * La señal se cortó: no se sabe cuánto tiempo pasó ni quién hay ahora. Las
+   * pistas se conservan para el conteo, pero al volver salen `reaparecida`.
+   */
+  interrumpir() { for (const p of this.pistas) p.cortada = true; }
+
   reiniciar() {
-    this.pistas = []; this.memoria = []; this.resucitadas = 0; this._sig = 1;
+    // Los números no vuelven a empezar: quien use el número de pista como clave
+    // (la identidad, por ejemplo) se la daría a la siguiente persona.
+    this.pistas = []; this.memoria = []; this.resucitadas = 0;
   }
 }
 
