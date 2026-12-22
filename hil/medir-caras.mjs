@@ -146,9 +146,13 @@ async function capturar() {
   if (!enrolar) comprobarPersona(persona, refsF, { desconocido });
   const decisiones = new Decisiones(refsF);
 
-  console.log(`cargando modelos (${proveedores.join(', ')})...`);
+  console.log(`cargando modelos (${proveedores.map(p => p.name ? `${p.name} ${p.deviceId}` : p).join(', ')})...`);
   const personas = await detectorPersonas(proveedores);
   const rostros = await new Rostros({ dir: path.join(RAIZ, 'modelos'), proveedores: cfgR.proveedores || ['cpu'], umbralCara: cfgR.umbralCara ?? 0.7 }).cargar();
+
+  // La primera inferencia en DirectML tarda segundos: que no se coma la medición.
+  await personas(Buffer.alloc(LADO * LADO * 3));
+  await rostros.detectar(Buffer.alloc(LADO * LADO * 3));
 
   const lupa = new Lupa({ ffmpeg: binario('ffmpeg'), url: cam.url, ancho: cam.ancho, alto: cam.alto, fps: 3,
                           log: (...a) => console.log(ocultarClaves(a.join(' '))) });
