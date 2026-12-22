@@ -35,6 +35,16 @@ Estos dos archivos tienen contraseñas y **no se suben a git**.
 - Panel: http://localhost:5173 (entra con tu usuario del panel).
 - API: http://localhost:4000/api/v1/
 
+Para que arranque solo al iniciar sesión en Windows (y `-Quitar` para dejarlo):
+```powershell
+powershell -ExecutionPolicy Bypass -File ARRANQUE-AUTOMATICO.ps1
+```
+
+El servicio guarda su registro en `registros/servicio-AAAA-MM-DD.log` (14 días;
+`registro.dias` lo cambia y `registro.activo: false` lo apaga). Es texto, sin
+fotos ni huellas y con las claves tapadas, pero **lleva los nombres de las
+personas reconocidas**: no lo compartas.
+
 ## Ajustes de reconocimiento (medidos, ver `TAREAS.md`)
 
 | Ajuste | Valor | Por qué |

@@ -27,6 +27,7 @@ import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
 import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
 import { alTerminar } from './procesos.mjs';
+import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
 import { soltarIdentidad, revisarContinuidad, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
@@ -47,6 +48,12 @@ const RUTA_CFG = process.env.SERVICIO_CONFIG || path.join(AQUI, 'servicio.config
 const cfg = JSON.parse(fs.readFileSync(RUTA_CFG, 'utf8'));
 
 const LADO = 640;
+// Lo de la ventana, también en disco (registros/, junto a la configuración).
+// Se apaga con "registro": { "activo": false }.
+if (cfg.registro?.activo ?? true) {
+  new RegistroDisco({ carpeta: path.join(path.dirname(path.resolve(RUTA_CFG)), 'registros'), dias: cfg.registro?.dias ?? 14 })
+    .engancharA(console);
+}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // Un error suelto (una promesa sin catch en una petición, un temporizador) no
@@ -54,6 +61,14 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 // con su traza y se sigue. Sin esto, Node cierra el proceso entero.
 process.on('unhandledRejection', e => log('ERROR sin capturar (promesa):', e?.stack || e));
 process.on('uncaughtException', e => log('ERROR sin capturar:', e?.stack || e));
+// Principio, latido y final: si falta el final, el proceso no se cerró por las
+// buenas (apagón, pantalla azul), y el último latido dice hasta cuándo vivió.
+log(`== servicio iniciado (proceso ${process.pid})`);
+process.on('exit', c => log(`== servicio terminado (código ${c})`));
+setInterval(() => {
+  const cams = [...camaras].map(([id, e]) => `${id} ${e.estado} ${e.fps} fps`).join(', ') || 'sin cámaras';
+  log(`latido · ${cams} · memoria ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
+}, 5 * 60000).unref();
 
 // ---------------------------------------------------------------- estado
 const camaras = new Map();     // id -> {cfg, tracker, linea, ultimaDet, fps, estado, arrancada}
@@ -2150,10 +2165,10 @@ servidorApi.listen(cfg.puerto || 4000, HOST_API, async () => {
  * con la cámara cogida, hasta matarlos a mano.
  */
 let cerrando = false;
-function apagar() {
+function apagar(motivo) {
   if (cerrando) return;
   cerrando = true;
-  log('cerrando…');
+  log(`cerrando… (${motivo})`);
   try { actividad.cerrarTodo(); } catch (e) { log('actividad:', e.message); }
   try { clips?.cerrarTodo(); } catch (e) { log('clips:', e.message); }
   for (const id of [...camaras.keys()]) pararCamara(id);
@@ -2162,4 +2177,5 @@ function apagar() {
   // Un momento para que los clips terminen de escribir su índice.
   setTimeout(() => process.exit(0), clips ? 800 : 100);
 }
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, apagar);
+// SIGHUP: en Windows, cerrar la ventana con la X.
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => apagar(s));

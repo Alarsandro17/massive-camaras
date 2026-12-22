@@ -2,6 +2,13 @@
 
 ## Sin publicar · rama `fase-1-tdd`
 
+### Arranque y registro
+- `ARRANQUE-AUTOMATICO.ps1`: el sistema arranca solo al iniciar sesión, con las
+  ventanas minimizadas. No necesita administrador; `-Quitar` lo deshace.
+- El registro del servicio queda en `registros/`, un archivo por día, 14 días,
+  20 MB por día como mucho y con las claves tapadas. Incluye un latido cada 5 min.
+- Cerrar la ventana del servicio con la X ahora hace el cierre ordenado.
+
 ### Reconexión de la cámara
 - **La cámara podía quedarse ciega para siempre, marcada «activa».** El lector de
   vídeo terminaba, pero el servicio esperaba al cierre de sus tuberías, y en

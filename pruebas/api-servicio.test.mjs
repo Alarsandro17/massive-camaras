@@ -79,6 +79,13 @@ let sv;
 before(async () => { sv = await arrancar(); });
 after(() => parar(sv));
 
+test('su registro queda en disco, junto a la configuración', () => {
+  const d = path.join(sv.dir, 'registros');
+  const s = fs.readFileSync(path.join(d, fs.readdirSync(d)[0]), 'utf8');
+  assert.match(s, /== servicio iniciado \(proceso \d+\)/);
+  assert.match(s, /API escuchando/);
+});
+
 test('responde en 127.0.0.1', async () => {
   const r = await fetch(`http://127.0.0.1:${sv.puerto}/api/v1/salud`);
   assert.equal(r.status, 200);

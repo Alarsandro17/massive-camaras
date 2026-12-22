@@ -12,8 +12,13 @@ REM   2. Servicio    lee de MediaMTX, detecta, cuenta, graba clips.
 REM   3. Panel       la web, en http://localhost:5173
 REM
 REM Para parar: cierra las tres ventanas, o Ctrl+C en cada una.
+REM
+REM Con "auto" (lo usa ARRANQUE-AUTOMATICO.ps1) las ventanas salen minimizadas
+REM y no se abre el navegador.
 REM ===========================================================================
 cd /d "%~dp0"
+set "MC_MIN="
+if /i "%~1"=="auto" set "MC_MIN=/min"
 
 echo.
 echo   MASSIVE CAMARAS
@@ -34,17 +39,17 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter ""name='no
 timeout /t 3 /nobreak >nul
 
 echo   [1/3] Servidor de medios...
-start "MASSIVE - medios"   cmd /k .\mediamtx.exe
+start "MASSIVE - medios" %MC_MIN% cmd /k .\mediamtx.exe
 REM MediaMTX tarda unos segundos en abrir la camara. Sin esta espera el
 REM servicio arranca antes de que haya flujo y se pasa un rato reintentando.
 timeout /t 7 /nobreak >nul
 
 echo   [2/3] Servicio de deteccion...
-start "MASSIVE - servicio" cmd /k node servicio.mjs
+start "MASSIVE - servicio" %MC_MIN% cmd /k node servicio.mjs
 timeout /t 4 /nobreak >nul
 
 echo   [3/3] Panel web...
-start "MASSIVE - panel"    cmd /k "cd panel && node servir.js"
+start "MASSIVE - panel" %MC_MIN% cmd /k "cd panel && node servir.js"
 timeout /t 3 /nobreak >nul
 
 echo.
@@ -54,7 +59,7 @@ echo     Panel      http://localhost:5173
 echo     API        http://localhost:4000/api/v1/
 echo     Medios     http://localhost:8889
 echo.
-start "" http://localhost:5173
+if not defined MC_MIN start "" http://localhost:5173
 
 echo   Esta ventana ya puede cerrarse.
 timeout /t 10 /nobreak >nul

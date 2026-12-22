@@ -34,6 +34,7 @@ panel/rostros.html
 
 # Registros
 *.log
+registros/
 e[0-9].txt
 
 # Mediciones de cámara (números, pero con IP y usuario de la cámara)
