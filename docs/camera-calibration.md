@@ -342,3 +342,20 @@ Borra las huellas de referencia. `mediciones/caras.jsonl` se puede conservar
 
 Lo siguiente, en fases posteriores: caminando hacia la cámara, de 6 m a 2 m;
 lentes, gorra y mascarilla (Fase 6).
+
+## Rostro tapado a 3 m (23-dic-2026, `p1`, de día, 15 s por prenda)
+
+| Prenda | Parecido medio | Peor decisión | Decisiones con nombre | Duda | Sin nombre |
+|---|---|---|---|---|---|
+| Ninguna | 0,75 | 0,71 | 18 de 18 | 0 | 0 |
+| Lentes de sol | 0,61 | 0,56 | 22 de 22 | 0 | 0 |
+| Gorra | 0,59 | 0,51 | 22 de 22 | 0 | 0 |
+| **Mascarilla** | **0,41** | 0,26 | **16 de 23 (70 %)** | 5 | 2 |
+
+- Caras de 96-102 px reales, detectadas en el 100 % de los fotogramas.
+- La mascarilla **no cumple** el 95 %. Bajar el umbral no es la solución: caras sin
+  registrar ya llegan a 0,342.
+- Límites: una persona, una pasada, una distancia, sin prendas combinadas. Las pausas
+  para cambiarse fueron de 11 s.
+- **Sin medir:** cuánto se parece a `p1` una persona sin registrar con mascarilla. Hasta
+  medirlo no se sabe si un nombre dado a alguien con mascarilla es fiable.
