@@ -120,7 +120,12 @@ Servicio instalado (NVIDIA, 5 fps), cámara en su sitio, una sola pasada:
 - Nombre a los ~1,4 s de verse la primera cara y ~7 s desde que se detectó a la
   persona: las 11 primeras miradas salieron «sin cara». No se sabe si por ir de
   espaldas, de perfil o por poca luz (no se guardan fotos).
-- Es una pasada de una persona: no basta para dar por cumplido el objetivo a 5 m.
+- Segunda pasada (19:27): otra vez `p1`, **0,69**, caras de 50-51 px, ~1 s desde la
+  primera cara; el aviso llegó a Supabase.
+- **Otra persona sin registrar (19:08): 0,314**, por debajo de 0,363 pero dentro del
+  margen de duda («¿p1?»). Con `p2` (0,328 como máximo) son dos de tres personas sin
+  registrar a menos de 0,05 del umbral: no hay margen para bajarlo.
+- Dos pasadas de una persona no bastan para dar por cumplido el objetivo a 5 m.
 
 **Fallos encontrados en el servicio:**
 1. *Corregido.* El rastreador recuerda ~10 s a quien pierde (`segPerdido` 2 +
