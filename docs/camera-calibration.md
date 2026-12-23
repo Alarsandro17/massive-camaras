@@ -359,3 +359,14 @@ lentes, gorra y mascarilla (Fase 6).
   para cambiarse fueron de 11 s.
 - **Sin medir:** cuánto se parece a `p1` una persona sin registrar con mascarilla. Hasta
   medirlo no se sabe si un nombre dado a alguien con mascarilla es fiable.
+
+## Reconocimientos sin supervisar (22-dic-2026, noche)
+
+El servicio dio el nombre `p1` dos veces fuera de las pruebas: 19:43 (0,53; 2 tomas
+buenas) y 20:10 (0,49; 1 buena de 3), con la persona acercándose a la cámara.
+
+- **Probables, no confirmados:** `p1` dice que pudo haber pasado por ahí; no hay fotos y nadie lo vio.
+  No cuentan como aciertos ni como fallos en las métricas.
+- A favor: en 623 tomas buenas de `p2` y `d1`, el máximo parecido con `p1` es 0,342.
+- En contra: son solo dos personas, y ninguna es familiar de `p1`, que sepamos.
+- Pendiente: medir a quienes conviven con `p1`, con su permiso y sin registrarlos.
