@@ -123,8 +123,9 @@ Servicio instalado (NVIDIA, 5 fps), cámara en su sitio, una sola pasada:
 - Segunda pasada (19:27): otra vez `p1`, **0,69**, caras de 50-51 px, ~1 s desde la
   primera cara; el aviso llegó a Supabase.
 - **Otra persona sin registrar (19:08): 0,314**, por debajo de 0,363 pero dentro del
-  margen de duda («¿p1?»). Con `p2` (0,328 como máximo) son dos de tres personas sin
-  registrar a menos de 0,05 del umbral: no hay margen para bajarlo.
+  margen de duda («¿p1?»). Los máximos de `p2` (0,328) y `d1` (0,325; 0,342 con mala
+  señal) también caen ahí: las tres caras sin registrar medidas quedan a menos de
+  0,05 del umbral. No hay margen para bajarlo.
 - Dos pasadas de una persona no bastan para dar por cumplido el objetivo a 5 m.
 
 **Fallos encontrados en el servicio:**
