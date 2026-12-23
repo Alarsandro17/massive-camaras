@@ -25,7 +25,7 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Lupa, zonaCabeza, recortar, deLupa } from './reconocimiento/lupa.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
-import { Identificaciones, clasificar } from './reconocimiento/identificaciones.mjs';
+import { Identificaciones, clasificar, avisoIdentidad } from './reconocimiento/identificaciones.mjs';
 import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
@@ -633,9 +633,10 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   // La etiqueta que el panel pone sobre la caja en vivo.
   est.identidades.set(pista.id, r.tipo === 'pendiente' ? `¿${r.nombre}?` : r.nombre);
 
+  const aviso = avisoIdentidad({ camara: c, pista: pista.id, r, itemId: r.itemId, mismaVisita });
+  if (aviso) emitir(aviso);
+
   if (r.tipo === 'pendiente') {
-    if (!mismaVisita) emitir({ tipo: 'identidad_dudosa', camara: c.id, nombre: c.nombre,
-             persona: r.id, personaNombre: r.nombre, similitud: r.similitud });
     log(`${c.id}: ¿es ${r.nombre}? (${r.similitud}, umbral ${umbral}) · por confirmar`);
   } else if (r.tipo === 'persona') {
     log(`${c.id}: ${r.nombre} (${r.similitud})`);

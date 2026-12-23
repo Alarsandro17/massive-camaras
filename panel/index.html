@@ -1102,7 +1102,7 @@ function escuchar() {
       if (eventos.length > 500) eventos.pop();
       pintarCifras();
       // La imagen tarda un instante en escribirse en disco tras el evento.
-      if (e.tipo === 'cruce') setTimeout(() => cargarIdentificaciones?.(), 1200);
+      if (['cruce', 'persona_reconocida', 'identidad_dudosa'].includes(e.tipo)) setTimeout(() => cargarIdentificaciones?.(), 1200);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'camaras' }, ({ new: c }) => {
       const i = camaras.findIndex(x => x.id === c.id);

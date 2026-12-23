@@ -193,3 +193,16 @@ export function clasificar(similitud, umbral, margen) {
   if (similitud >= umbral - margen) return 'pendiente';
   return null;
 }
+
+/**
+ * El aviso que sale al decidir quién es alguien, o null si no toca.
+ * Uno por visita, y solo de registrados: una duda se avisa como duda. Lleva
+ * nombre y parecido, nunca la huella (`r` sí la tiene).
+ */
+export function avisoIdentidad({ camara, pista, r, itemId = null, mismaVisita = false }) {
+  const tipo = { persona: 'persona_reconocida', pendiente: 'identidad_dudosa' }[r.tipo];
+  if (!tipo || mismaVisita) return null;
+  return { tipo, camara: camara.id, nombre: camara.nombre, pista,
+           persona: r.id, personaNombre: r.nombre, similitud: r.similitud,
+           datos: { identificacion: itemId } };
+}

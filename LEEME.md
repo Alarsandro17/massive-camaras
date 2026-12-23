@@ -52,8 +52,9 @@ personas reconocidas**: no lo compartas.
    la clave secreta. Se guarda solo en `servicio.config.json`.
 3. El panel: `panel/config.local.js` (ver `panel/LEEME.md`).
 
-A la nube van conteos, estado de la cámara y el nombre de quien cruza si se
-reconoció. Nunca fotos ni huellas.
+A la nube van conteos, estado de la cámara y el nombre de cada persona registrada
+que se reconoce (evento `persona_reconocida`: quién, cámara, hora y parecido).
+Nunca fotos ni huellas.
 
 ## Ajustes de reconocimiento (medidos, ver `TAREAS.md`)
 

@@ -2,6 +2,11 @@
 
 ## Sin publicar · rama `fase-1-tdd`
 
+### Avisos de reconocimiento
+- Evento nuevo `persona_reconocida`, uno por visita, a la nube, los webhooks y la
+  API. Antes, reconocer a alguien que no cruzaba la línea de conteo solo quedaba
+  en el historial de la PC.
+
 ### Supabase
 - **Un hotel podía leer los conteos por hora de otro** (`conteos_hora` se saltaba
   la seguridad por filas) y un usuario del panel podía cambiar cualquier dato de
