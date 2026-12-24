@@ -393,7 +393,7 @@ Decisiones de `p1` que conservarían el nombre al subir el umbral:
 de un minuto de diferencia. `d2` con mascarilla, contra `p1` + `p1m`: 23 decisiones,
 máximo **0,270**. Hay 0,39 de separación, y el umbral 0,5 queda en medio: activado en
 la instalación el 24-dic. Límites: una sola persona ajena con mascarilla, el mismo día,
-la misma luz y el mismo tipo de mascarilla.
+la misma luz y un solo tipo de mascarilla en el registro.
 
 **Luz:** a contraluz y con mascarilla, 0 tomas útiles; con la luz encendida, cara en el
 100 % de los fotogramas.
