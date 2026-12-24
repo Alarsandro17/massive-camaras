@@ -3,6 +3,7 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Umbral de visitantes de 0,55 a 0,50, medido con la C230: menos números repetidos.
 - La ropa ya no basta para dar el ID de otro: con la cara nítida se pide un parecido de
   0,45 (antes 0,05), y un ID dado por la ropa no aprende caras hasta que la cara lo
   confirma. Dos personas a la vista tampoco comparten ID automático.

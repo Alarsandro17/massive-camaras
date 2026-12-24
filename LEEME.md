@@ -64,7 +64,7 @@ Nunca fotos ni huellas.
 
 | Ajuste | Valor | Por qué |
 |---|---|---|
-| `rostros.umbralVisitante` | 0.55 | Con 0.60 ya hay duplicados; otras personas llegan como mucho a 0.32 |
+| `rostros.umbralVisitante` | 0.5 | Con 0.55 una persona recibió tres números; otras personas llegaron como mucho a 0.43 (C230) |
 | `rostros.anchoRealMin` | 80 | Cara ≥ 80 px a 1920 de ancho, que es unos 4 m en la cámara de prueba. **Calíbralo en cada cámara**: párate a 4 m y mira el registro con `depurarCalidad: true` |
 | `rostros.guardarFotos` | `true` | Con `false` reconoce igual, pero no guarda recortes de cara ni de cuerpo. Para no guardar **ninguna** imagen, además: `capturas.activo`, `clips.activo` y, en la cámara, `grabar`, los tres en `false` |
 | `rostros.calidad.nitidezMin` | 10 | Con 25 se perdían caras útiles |

@@ -413,3 +413,21 @@ su visita se decidió más de 30 veces. Ninguna lectura con el nombre repetido.
 - Antes de medir, a las 11:15:51, una pista que se llamaba `p1` dio 0,20 y el servicio
   le retiró el nombre. La pista había pasado de una persona a la otra. Hasta que se vio
   esa cara, el nombre pudo estar unos segundos sobre la persona equivocada.
+
+## ID automático: umbral de visitantes 0,55 → 0,50 (24-dic-2026)
+
+En vivo, con `p1` y otras dos personas, una de ellas recibió tres números. Parecido
+máximo entre esos números: 0,4964, 0,50 y 0,56; con la otra persona, 0,25-0,32.
+
+Tomas buenas guardadas del 22 al 24-dic:
+
+| Umbral | Misma persona, otra sesión (`p2b` contra `p2`, n = 88) | Personas distintas (n = 626) |
+|---|---|---|
+| 0,55 | 45 % | 0 % |
+| 0,50 | 91 % | 0 % (máximo 0,43) |
+| 0,45 | 100 % | 0 % |
+
+Se elige 0,50 y no 0,45 por quedar lejos del 0,43. Límites: cuatro personas, una cámara,
+tres días; una pareja de números de la prueba en vivo (0,4964) seguiría sin unirse sola
+en la primera decisión. En otra cámara, con peor imagen, dos personas distintas llegaron
+a 0,64: hay que medirlo en cada instalación.

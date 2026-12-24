@@ -30,7 +30,7 @@
     "umbral": 0.5,
     "archivo": "reconocimiento/personas.json",
     "depurarCalidad": true,
-    "umbralVisitante": 0.55,
+    "umbralVisitante": 0.5,
     "umbralAprender": 0.55,
     "extraFlojas": 0.08,
     "calidad": {
