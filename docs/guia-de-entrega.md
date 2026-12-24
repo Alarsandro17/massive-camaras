@@ -21,6 +21,8 @@ está medido con suficientes personas como para que un hotel dependa de él.
 
 - Corre escondido, sin ventanas. Tarda alrededor de medio minuto en dar imagen, y unos
   segundos más en poder reconocer a distancia.
+- Comprobado reiniciando la PC el 24-dic-2026: encendió solo, con video y panel, en menos
+  de un minuto desde que Windows arrancó.
 - Si uno de sus programas se cae, vuelve a abrirse solo.
 - Si el router le cambia la dirección a la cámara, la busca y se reconecta sola.
 - La PC debe quedar encendida, con la sesión iniciada y sin suspenderse.
