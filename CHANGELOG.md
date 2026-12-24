@@ -2,6 +2,13 @@
 
 ## Sin publicar · rama `fase-1-tdd`
 
+### Estabilidad y falsas identificaciones
+- `rostros.umbral` pasa de 0,363 a **0,5** en la configuración de ejemplo: con 0,363
+  una persona sin registrar habría recibido el nombre de otra en 9 de 16 decisiones.
+- La cámara se encuentra sola cuando el router le cambia la dirección
+  (`buscar-camara.mjs`). Se la reconoce por su identificador de red y la clave solo
+  se envía a ese aparato.
+
 ### Avisos de reconocimiento
 - Evento nuevo `persona_reconocida`, uno por visita, a la nube, los webhooks y la
   API. Antes, reconocer a alguien que no cruzaba la línea de conteo solo quedaba

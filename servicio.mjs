@@ -36,6 +36,7 @@ import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
 import { Capturas } from './capturas.mjs';
 import { Clips } from './clips.mjs';
+import { aprenderMac, buscarCamara, cambiarHost } from './buscar-camara.mjs';
 import { Medios, validar, guardarConfig, respaldar, publica, sinClave, rutaEntrada, hijas360, filtro360 } from './gestion.mjs';
 import { servidor as servidorRtmp, urlEntrada, hostValido, puertoValido } from './entrada-rtmp.mjs';
 import { leerTam, reducir } from './deteccion.mjs';
@@ -805,6 +806,37 @@ async function vigilarRutas() {
   }
 }
 
+/**
+ * El router puede dar otra dirección a una cámara tras cualquier corte. Mientras
+ * funciona se aprende su identificador de red; si se cae, se busca ese mismo
+ * aparato en la red y se sigue con su dirección nueva, sin que nadie toque nada.
+ */
+async function aprenderCamaras() {
+  for (const c of (cfg.camaras || []).filter(x => x.rtspCamara && !x.mac && camaras.get(x.id)?.estado === 'activa')) {
+    const mac = await aprenderMac(c.rtspCamara);
+    if (!mac) continue;
+    c.mac = mac;
+    guardarConfig(RUTA_CFG, cfg);
+    log(`${c.id}: identificador de red aprendido; si cambia de dirección se la buscará`);
+  }
+}
+
+const buscando = new Set();
+async function relocalizar(c) {
+  if (!c.rtspCamara || !c.mac || buscando.has(c.id)) return;
+  buscando.add(c.id);
+  try {
+    const ip = await buscarCamara({ url: c.rtspCamara, mac: c.mac });
+    // Mientras se buscaba pudieron editarla o borrarla desde el panel.
+    if (!ip || !cfg.camaras.includes(c)) return;
+    c.rtspCamara = cambiarHost(c.rtspCamara, ip);
+    await medios.declarar(c);
+    guardarConfig(RUTA_CFG, cfg);
+    log(`${c.id}: la cámara cambió de dirección; ahora está en ${ip}`);
+  } catch (e) { log(`${c.id}: no se pudo buscar la cámara: ${e.message}`); }
+  finally { buscando.delete(c.id); }
+}
+
 /** La cara de la pista `p` en este momento: { cara, lb } o null. */
 async function caraDePista(est, c, p, carasFrame) {
   const alta = est.lupa?.fresco();
@@ -1251,6 +1283,8 @@ function arrancarCamara(c) {
       const seg = Math.min(60, 5 * 2 ** (est.fallos - 1));
       if (est.fallos === 1 || est.fallos % 30 === 0)
         log(c.id, `sin imagen (ffmpeg ${code}, intento ${est.fallos}); reintento en ${seg} s`);
+      // Al segundo fallo seguido, y luego cada cinco: ¿cambió de dirección?
+      if (est.fallos % 5 === 2) relocalizar(c);
       setTimeout(() => { if (!est.parando) lanzar(); }, seg * 1000);
     });
 
@@ -2087,6 +2121,7 @@ servidorApi.listen(cfg.puerto || 4000, HOST_API, async () => {
   // MediaMTX olvida las rutas declaradas por API si se reinicia o recarga su
   // configuración; sin esto el servicio se quedaba leyendo un 404 para siempre.
   setInterval(vigilarRutas, 60000);
+  setInterval(aprenderCamaras, 60000);
 
   // Grabación mixta: la alta solo se queda donde hubo gente.
   setInterval(podarAlta, 60000);

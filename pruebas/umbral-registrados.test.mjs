@@ -25,7 +25,8 @@ const UMBRAL = cfg.rostros?.umbral;
 const MARGEN = cfg.rostros?.margenDuda ?? 0.08;     // el mismo valor por defecto que servicio.mjs
 const PENDIENTE = 'pendiente de decisión: umbral de registrados calibrado con la C230 (Fase 3)';
 
-test('un parecido ya medido entre personas distintas (0.43) no confirma a un registrado', { todo: PENDIENTE }, () => {
+// Decidido el 24-dic-2026 con datos de la C230: 0.5 (docs/camera-calibration.md).
+test('un parecido ya medido entre personas distintas (0.43) no confirma a un registrado', () => {
   assert.notEqual(clasificar(0.43, UMBRAL, MARGEN), 'reconocida');
 });
 

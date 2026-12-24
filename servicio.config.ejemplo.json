@@ -19,7 +19,7 @@
     "cpu"
   ],
   "webhooks": [],
-  "_rostros": "Reconocimiento facial. Pensado para entornos pequeños (personal del hotel, decenas de personas). Las caras se miran a fpsCaras (menos que el conteo) y la identificación ocurre UNA vez por persona, al cruzar la línea. umbral: coseno a partir del cual se considera la misma persona; 0.363 es el que recomienda OpenCV para SFace. Subirlo = menos falsos positivos y más gente sin identificar.",
+  "_rostros": "Reconocimiento facial. Pensado para entornos pequeños (personal del hotel, decenas de personas). Las caras se miran a fpsCaras (menos que el conteo) y la identificación ocurre UNA vez por persona, al cruzar la línea. umbral: coseno a partir del cual se considera la misma persona; 0.363 es el que recomienda OpenCV para SFace, pero con la Tapo C230 una persona sin registrar llegó a 0.43 (docs/camera-calibration.md), por eso 0.5. Subirlo = menos falsos positivos y más gente sin identificar.",
   "rostros": {
     "activo": true,
     "proveedores": [
@@ -27,7 +27,7 @@
     ],
     "fpsCaras": 2,
     "umbralCara": 0.7,
-    "umbral": 0.363,
+    "umbral": 0.5,
     "archivo": "reconocimiento/personas.json",
     "depurarCalidad": true,
     "umbralVisitante": 0.55,
