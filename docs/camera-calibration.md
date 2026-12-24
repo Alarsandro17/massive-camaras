@@ -402,3 +402,14 @@ la misma luz y un solo tipo de mascarilla en el registro.
 nombre con **0,758**, caras de 94-117 px (~3 m), 3 s después de la primera cara. La
 primera decisión no dio nombre; la segunda sí. A ~5 m (51-63 px, de perfil, movida),
 6 caras vistas en otra pasada y ningún nombre: con mascarilla no se promete esa distancia.
+
+**Dos personas a la vez, en vivo (11:16, versión instalada):** 40 s, 200 lecturas, las
+200 con dos personas a la vista. `p1` conservó su nombre todo el rato (0,745 al
+identificarse) y la otra persona, sin registrar, nunca recibió nombre ni duda; en toda
+su visita se decidió más de 30 veces. Ninguna lectura con el nombre repetido.
+- La regla de nombre único **no llegó a actuar**: nadie se pareció lo bastante a `p1`.
+  Sigue comprobada solo con pruebas automáticas.
+- Los números de pista no cambiaron en los 40 s: no consta que se cruzaran.
+- Antes de medir, a las 11:15:51, una pista que se llamaba `p1` dio 0,20 y el servicio
+  le retiró el nombre. La pista había pasado de una persona a la otra. Hasta que se vio
+  esa cara, el nombre pudo estar unos segundos sobre la persona equivocada.
