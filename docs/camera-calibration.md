@@ -376,7 +376,7 @@ buenas) y 20:10 (0,49; 1 buena de 3), con la persona acercándose a la cámara.
 **El umbral 0,363 no es seguro con esta cámara.** Una persona sin registrar (`d2`), sin
 nada puesto, superó 0,363 contra `p1` en **9 de 16 decisiones** (máximo 0,427; las 11
 tomas buenas, todas por encima). Muchas tomas salieron movidas (35 de 46). El servicio
-instalado solo llegó a dudar (0,314). Otra ronda del mismo día, etiquetada también
+instalado llegó a llamar `p1` a dos personas a la vez (09:57:32; 0,397 y 0,593). Otra ronda del mismo día, etiquetada también
 `d2` y descartada, quedó en 0,21 como máximo.
 
 Decisiones de `p1` que conservarían el nombre al subir el umbral:
@@ -390,8 +390,10 @@ Decisiones de `p1` que conservarían el nombre al subir el umbral:
 
 **Registrar también con mascarilla** (`p1m`, 5 tomas, solo en referencias de prueba):
 `p1` con mascarilla pasa de 16/22 a 22/22, mínimo 0,656. Registro y medición con menos
-de un minuto de diferencia. **Falta** medir a otra persona con mascarilla: la cámara se
-cortó antes de esa toma. No activar hasta entonces.
+de un minuto de diferencia. `d2` con mascarilla, contra `p1` + `p1m`: 23 decisiones,
+máximo **0,270**. Hay 0,39 de separación, y el umbral 0,5 queda en medio: activado en
+la instalación el 24-dic. Límites: una sola persona ajena con mascarilla, el mismo día,
+la misma luz y el mismo tipo de mascarilla.
 
 **Luz:** a contraluz y con mascarilla, 0 tomas útiles; con la luz encendida, cara en el
 100 % de los fotogramas.
