@@ -477,3 +477,7 @@ En las decisiones del familiar (21), ninguna falsa ni dudosa con 0,50. Límites:
 persona ajena, los mismos lentes, mismo día y misma luz. Con ID automático no se resuelve:
 el familiar recibió otro número al taparse, y entre dos personas tapadas el parecido llegó a
 0,46, cerca del mínimo de 0,50.
+
+**En vivo con las 15 tomas (12:10):** `p1` descubierto, 0,717. Al ponerse lentes y mascarilla la
+cara dejó de coincidir (0,34), se le volvió a identificar y salió `p1` con **0,644** un
+segundo después, con 2 tomas buenas.

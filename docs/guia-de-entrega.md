@@ -91,7 +91,8 @@ Detalle de las mediciones: [camera-calibration.md](camera-calibration.md).
 
 - **Solo con su permiso**, y si es menor de edad, también el de su padre, madre o tutor.
 - El panel **aún no tiene un botón para registrar**: lo hace el equipo técnico.
-- Quien use mascarilla debe registrarse con ella y sin ella.
+- Quien use mascarilla debe registrarse con ella y sin ella; si además usa lentes de sol,
+  también con las dos cosas a la vez.
 - Para borrar a alguien, en la PC del sistema (cambia `ID` por su identificador):
 
 ```powershell
