@@ -30,7 +30,7 @@ import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara, caraDescubierta, DESCUBIERTA_MIN } from './reconocimiento/calidad.mjs';
-import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, revisarCruces, alTaparse, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, revisarCruces, alTaparse, devolverTapada, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -531,6 +531,12 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
       if (cede) return { tipo: 'espera' };
       soltarIdentidad(est, rival.pista, { perdida: true });
     }
+  }
+  const vuelta = !r && !libre ? devolverTapada(est, pistas, pista.id) : null;
+  if (vuelta) {
+    log(`${c.id}: pista #${pista.id} con la cara tapada y sin haberla perdido de vista: sigue siendo ${vuelta.nombre}`);
+    vuelta.ultMejora = Date.now();
+    return vuelta;
   }
   if (!r && visitantes && !libre) {
     if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} con la cara tapada: sin ID automático`);

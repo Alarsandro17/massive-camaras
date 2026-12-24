@@ -529,4 +529,6 @@ mismo día de su registro; en vivo, tapado, dio 0,644, con poco margen.
 `Visitante 4` salió con 0,780 a las 12:25:15; al taparse dio 0,29 y a las 12:25:26 perdió el
 número sin haberse movido del sitio. Ahora lo conserva si la cara está tapada y, desde que se
 la confirmó, ni se la perdió de vista ni se cruzó con nadie (cajas solapadas más de un 20 %).
-De la cara tapada no se aprende. Límite: ese 20 % es una elección prudente, no una medida.
+De la cara tapada no se aprende. A las 12:30:37 una toma de `p1` tapado dio 0,47 y pasó por
+descubierta: perdió el nombre sin salir. Ahora, si al volver a mirarlo está tapado y no se le
+perdió de vista ni se cruzó, se le devuelve. Límite: ese 20 % es una elección prudente, no una medida.

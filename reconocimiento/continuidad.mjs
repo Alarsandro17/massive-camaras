@@ -22,7 +22,7 @@ export function soltarIdentidad(est, id, { perdida = false } = {}) {
   est.ident.delete(id);
   est.identidades.delete(id);
   est.muestras.delete(id);      // eran tomas de quien estaba antes
-  if (r?.id) est.previo.set(id, { tipo: r.tipo, id: r.id, perdida });
+  if (r?.id) est.previo.set(id, { tipo: r.tipo, id: r.id, perdida, ...(perdida ? {} : { r }) });
   else if (perdida && est.previo.has(id)) est.previo.get(id).perdida = true;
   return r?.id ? r : null;
 }
@@ -117,4 +117,21 @@ export function alTaparse(est, id, r, registrado) {
   if (est.cruzadas?.has(id) || (registrado && registrado.id !== r.id)) return 'suelta';
   r.tapada = true;
   return 'conserva';
+}
+
+/**
+ * A veces una toma de una cara tapada pasa por descubierta y le quita el nombre. Si
+ * al volver a mirarla está tapada, nunca se la perdió de vista ni se cruzó con nadie,
+ * es la misma persona: se le devuelve.
+ * @returns {object|null} la identidad devuelta
+ */
+export function devolverTapada(est, pistas, id) {
+  const antes = est.previo.get(id), r = antes?.r;
+  if (!r || antes.perdida || (r.tipo !== 'persona' && r.tipo !== 'visitante')) return null;
+  if (est.cruzadas?.has(id) || mismoNombreEnEscena(est, pistas, id, r)) return null;
+  r.tapada = true;
+  est.ident.set(id, r);
+  est.identidades.set(id, r.nombre);
+  est.previo.delete(id);
+  return r;
 }
