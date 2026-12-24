@@ -501,3 +501,8 @@ Con 0,90 en la mediana de las tomas: una cara tapada no recibe ni enseña ID aut
 los registrados se les sigue buscando. Límites: a veces una mascarilla sola pasa, y en una
 sesión con otra persona sin nada puesto (`descartada-d2`) solo pasó el 12 %: alguien así
 se quedaría sin ID. `rostros.descubiertaMin` lo ajusta en cada instalación.
+
+**En vivo con la corrección (12:16):** con gorra, lentes y mascarilla el detector no encontró la
+cara durante 39 s y la persona quedó sin nombre ni número. Al quitarse la gorra salió `p1`
+con 0,750, en 2 tomas buenas. No se creó ningún visitante. La regla de cara tapada no llegó
+a actuar: no hubo cara que juzgar; queda comprobada con pruebas automáticas.
