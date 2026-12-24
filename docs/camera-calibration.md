@@ -536,3 +536,7 @@ perdió de vista ni se cruzó, se le devuelve. Límite: ese 20 % es una elecció
 **En vivo (12:33 a 12:38):** `p1` se tapó (0,40) y conservó el nombre. Al salir y volver tapado entró con
 otra pista (`#2`) y quedó sin nombre, como se busca. En la misma prueba, una persona al fondo
 recibió `Visitante 9` con una sola toma buena de 60 px reales; contra `Visitante 5` dio 0,41.
+
+**Al descubrirse tardó (12:41):** sentado, `p1` pasó casi cuatro minutos sin que el detector le
+encontrara la cara. A las 12:41:34 dio una toma buena, pero se esperó a otra y salió `p1`
+55 s después (0,643). Ahora se intenta a los 3 s con lo guardado, solo para reconocer.

@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Una toma buena guardada ya no espera a otra que no llega: a los 3 s se intenta reconocer
+  con ella (sin crear números nuevos). Antes podía tardar un minuto.
 - Quien se tapa la cara delante de la cámara conserva su ID mientras no se le pierda de
   vista ni se cruce con otra persona.
 - Con la cara tapada, a un registrado se le exige 0,60 (`rostros.umbralTapada`) y no se

@@ -135,3 +135,12 @@ export function devolverTapada(est, pistas, id) {
   est.previo.delete(id);
   return r;
 }
+
+/**
+ * ¿Hay tomas guardadas que ya no conviene hacer esperar? Quien da una buena y baja la
+ * cara no daba otra, y se quedaba sin nombre. `m.mirada`: ya se intentó con esas.
+ */
+export function tocaDecidirYa(m, ahora, ms) {
+  if (!m || m.mirada || ahora - m.desde < ms) return false;
+  return m.lista.length >= 2 || m.lista.some(x => x.ok);
+}
