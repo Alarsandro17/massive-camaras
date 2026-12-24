@@ -55,7 +55,8 @@ export function mismaVisita(previo, r) {
 export function mismoNombreEnEscena(est, pistas, id, r) {
   for (const p of pistas) {
     const x = p.id === id || p.sinVer > 0 ? null : est.ident.get(p.id);
-    if (x?.tipo === 'persona' && x.id === r.id) return { pista: p.id, similitud: x.similitud };
+    if ((x?.tipo === 'persona' || x?.tipo === 'visitante') && x.id === r.id)
+      return { pista: p.id, similitud: x.similitud ?? 1 };   // sin parecido: el ID nació de su cara
   }
   return null;
 }

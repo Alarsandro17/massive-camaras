@@ -38,6 +38,12 @@ export class Visitantes {
   /** Cara en zona de duda: se sugiere solo con su mejor candidato. */
   static CARA_DUDA = 0.55;
   static ROPA_MISMA = 0.88;
+  /**
+   * Lo mínimo que debe parecerse una cara NÍTIDA para aceptar lo que dice la
+   * ropa. Medido con la C230 (22 al 24-dic-2026): dos personas distintas llegaron
+   * a 0,43. Con 0,05, que es lo que había, una cara de 0,12 recibió el ID de otra.
+   */
+  static CARA_CON_ROPA = 0.45;
 
   constructor(archivo, { dias = 14, maximo = 500, tomasMax = 12, segVisita = 300, umbralRepetido = 0.45 } = {}) {
     // Una «visita» nueva solo si pasó este rato desde la última vez que se le vio.
@@ -381,12 +387,34 @@ export class Visitantes {
       if (pr == null || pr < minRopa) continue;
       let s = -1;
       for (const h of v.huellas) s = Math.max(s, coseno(huella, h));
-      // Dos caras buenas que no se parecen NADA: manda la cara, es otra
-      // persona vestida igual (uniformes, hermanos).
-      if (caraBuena && (v.caraTam ?? 0) >= 75 && s < 0.05) continue;
+      // Con la cara nítida manda la cara: es otra persona vestida igual
+      // (uniformes, hermanos).
+      if (caraBuena && s < Visitantes.CARA_CON_ROPA) continue;
       if (!mejor || pr > mejor.ropa) mejor = { visitante: v, similitud: +s.toFixed(4), ropa: +pr.toFixed(3) };
     }
     return mejor;
+  }
+
+  /**
+   * La pista que ya era el visitante `id` y nunca se perdió: ¿lo sigue siendo?
+   * El rastreador puede cambiar de persona cuando dos se cruzan, así que una
+   * cara nítida de otro lo desmiente.
+   */
+  mismaPista(id, huella, caraBuena) {
+    const v = this.items.get(id);
+    if (!v) return null;
+    const s = this.similitudCon(id, huella);
+    return caraBuena && s < Visitantes.CARA_CON_ROPA ? null : { visitante: v, similitud: +s.toFixed(4) };
+  }
+
+  /**
+   * Se le puso el ID por la ropa y ahora se le ve bien la cara: 'confirma' (es él,
+   * ya se puede aprender), 'suelta' (es otro) o 'espera' (ni una cosa ni la otra:
+   * conserva el ID, pero su cara no se aprende).
+   */
+  trasRopa(id, huella, umbralAprender) {
+    const s = this.similitudCon(id, huella);
+    return s >= umbralAprender ? 'confirma' : s < Visitantes.CARA_CON_ROPA ? 'suelta' : 'espera';
   }
 
   /** Confirmado por una persona: `a` y `b` NO son el mismo; no volver a sugerirlo. */

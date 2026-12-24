@@ -24,3 +24,10 @@ test('no estorba: otra persona, la misma pista, o alguien que ya no se ve', () =
 test('una duda en la otra pista no reserva el nombre', () => {
   assert.equal(mismoNombreEnEscena(est([24, { ...p1(0.45), tipo: 'pendiente' }]), ve(19, 24), 19, p1(0.6)), null);
 });
+
+test('tampoco dos personas a la vista con el mismo ID automático', () => {
+  const v = s => ({ tipo: 'visitante', id: 'v1', nombre: 'Visitante 1', similitud: s });
+  assert.deepEqual(mismoNombreEnEscena(est([24, v(0.6)]), ve(19, 24), 19, v(0.7)), { pista: 24, similitud: 0.6 });
+  // Recién creado: es su propia cara, nadie se le parece más.
+  assert.equal(mismoNombreEnEscena(est([24, v(null)]), ve(19, 24), 19, v(0.7)).similitud, 1);
+});

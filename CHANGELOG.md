@@ -3,6 +3,9 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- La ropa ya no basta para dar el ID de otro: con la cara nítida se pide un parecido de
+  0,45 (antes 0,05), y un ID dado por la ropa no aprende caras hasta que la cara lo
+  confirma. Dos personas a la vista tampoco comparten ID automático.
 - Dos personas a la vista no pueden recibir el mismo nombre: se lo queda quien más se
   parece y la otra sigue sin nombre.
 - El sistema corre sin ventanas (`vigilante.mjs`): cerrar una lo apagaba. Si un

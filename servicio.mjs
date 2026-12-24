@@ -568,12 +568,19 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // Misma pista que ya era un visitante: sin otro candidato, sigue siéndolo.
     // Solo si nunca se le perdió de vista: si no, puede ser otra persona.
     if (!hallado && previo?.tipo === 'visitante' && !previo.perdida) {
-      const v = visitantes.items.get(previo.id);
-      if (v) {
-        let sim = -1; for (const x of v.huellas) sim = Math.max(sim, coseno(h, x));
-        hallado = { visitante: v, similitud: +sim.toFixed(4) }; porRopa = true;
-        log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(v)}: la misma pista, sin otro candidato (cara ${sim.toFixed(2)})`);
+      hallado = visitantes.mismaPista(previo.id, h, buenas.length > 0);
+      if (hallado) {
+        porRopa = true;
+        log(`${c.id}: pista #${pista.id} → ${Visitantes.rotulo(hallado.visitante)}: la misma pista, sin otro candidato (cara ${hallado.similitud.toFixed(2)})`);
       }
+    }
+    // Dos a la vista con el mismo ID: se lo queda quien más se parece.
+    const rival = hallado && mismoNombreEnEscena(est, pistas, pista.id, { id: hallado.visitante.id });
+    if (rival) {
+      const cede = porRopa || hallado.similitud <= rival.similitud;
+      log(`${c.id}: las pistas #${pista.id} (${hallado.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${Visitantes.rotulo(hallado.visitante)} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
+      if (cede) return { tipo: 'espera' };
+      soltarIdentidad(est, rival.pista, { perdida: true });
     }
     // Con una mala toma no se da de alta a nadie: se reconoce a quien ya se
     // conoce, pero un visitante NUEVO solo nace de una cara buena. Si no, se
@@ -634,6 +641,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   // Solo en memoria: para poder mejorar la toma mientras siga en cámara y
   // comprobar que sigue siendo la misma persona.
   r.itemId = item?.id ?? null;
+  r.porRopa = porRopa;
   r.h0 = h;
   r.tomas = [h];
   r.caraTam = cara.caja.w;
@@ -693,6 +701,16 @@ async function mejorarToma(est, c, p, r, carasFrame) {
     // visitante nuevo de la misma pista (160 → 161).
     soltarIdentidad(est, p.id);
     return;
+  }
+  // El ID se lo dio la ropa: antes de aprender esta cara, tiene que ser la suya.
+  if (r.tipo === 'visitante' && r.porRopa && visitantes) {
+    const que = visitantes.trasRopa(r.id, h, cfgRostros.umbralAprender ?? 0.55);
+    if (que === 'suelta') {
+      log(`${c.id}: la pista #${p.id} tenía ${r.nombre} por la ropa, pero su cara es de otra persona; se vuelve a identificar`);
+      soltarIdentidad(est, p.id, { perdida: true });
+    }
+    if (que !== 'confirma') return;
+    r.porRopa = false;
   }
   r.tomas.push(h);
 
