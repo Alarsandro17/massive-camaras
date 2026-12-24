@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Tracker } from '../tracker.mjs';
 import { describir } from '../apariencia.mjs';
-import { soltarIdentidad, revisarContinuidad, mismaVisita } from '../reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismaVisita, tocaMirar } from '../reconocimiento/continuidad.mjs';
 
 const W = 640, H = 360, DT = 0.2;
 const UNIFORME = { torso: [200, 40, 40], piernas: [40, 60, 190] };
@@ -131,4 +131,15 @@ test('reiniciar el conteo no reutiliza números de pista (heredarían la identid
   for (let i = 0; i < 3; i++) pistas = paso([persona(420)]);
   assert.equal(pistas.length, 1);
   assert.notEqual(pistas[0].id, id);
+});
+
+// Con las tomas completas se dejaba de mirar: si después el rastreador cambiaba
+// de persona en un cruce, el nombre se quedaba en la equivocada.
+test('con las tomas completas se sigue comprobando la cara, pero sin aprender', () => {
+  const r = n => ({ ultMejora: 1000, tomas: Array(n) });
+  assert.equal(tocaMirar(r(3), 2900, 2000, 8), null, 'aún no toca');
+  assert.equal(tocaMirar(r(3), 3000, 2000, 8), 'aprender');
+  assert.equal(tocaMirar(r(8), 3000, 2000, 8), null, 'completa: se mira con menos frecuencia');
+  assert.equal(tocaMirar(r(8), 5000, 2000, 8), 'vigilar');
+  assert.equal(tocaMirar({ ultMejora: 1000 }, 3000, 2000, 8), 'aprender');
 });

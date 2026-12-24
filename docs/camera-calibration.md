@@ -454,3 +454,9 @@ no está ajustada a este sitio.
 persona salió como «¿p1?» (0,431) durante 48 s, cuando su cara daba **0,844** contra
 `Visitante 5`: la duda con un registrado se miraba antes y tapaba al visitante. Corregido
 (`dudaVigente`). Los números de pista no cambiaron: no consta que el cruce se probara.
+
+**`p1` y `Visitante 4` juntos, familiares y con cruce (11:56):** `p1` 0,680 y `Visitante 4`
+0,682 al entrar. En el cruce (11:56:42) `p1` se perdió de vista y se confirmó otra vez por
+la cara (0,717); `Visitante 4` conservó su número. Parecido entre los dos: 0,29. Tras el
+cruce la cara de `Visitante 4` no se volvió a comprobar: se dejaba de mirar al completar 8
+tomas. Corregido después (`tocaMirar`); falta repetir el cruce con la corrección.

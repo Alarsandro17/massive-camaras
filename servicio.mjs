@@ -30,7 +30,7 @@ import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
-import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -677,8 +677,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
  * y se la vuelve a identificar desde cero.
  */
 async function mejorarToma(est, c, p, r, carasFrame) {
-  if (Date.now() - r.ultMejora < MS_MEJORA) return;
-  if ((r.tomas?.length ?? 0) >= TOMAS_PISTA) return;
+  const toca = tocaMirar(r, Date.now(), MS_MEJORA, TOMAS_PISTA);
+  if (!toca) return;
   r.ultMejora = Date.now();
   if (r.tipo !== 'visitante' && r.tipo !== 'persona') return;
 
@@ -703,6 +703,7 @@ async function mejorarToma(est, c, p, r, carasFrame) {
     soltarIdentidad(est, p.id);
     return;
   }
+  if (toca === 'vigilar') return;       // sigue siendo la misma; no hace falta más
   // El ID se lo dio la ropa: antes de aprender esta cara, tiene que ser la suya.
   if (r.tipo === 'visitante' && r.porRopa && visitantes) {
     const que = visitantes.trasRopa(r.id, h, cfgRostros.umbralAprender ?? 0.55);

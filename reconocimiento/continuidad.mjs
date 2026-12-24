@@ -60,3 +60,15 @@ export function mismoNombreEnEscena(est, pistas, id, r) {
   }
   return null;
 }
+
+/**
+ * ¿Toca volver a mirar la cara de alguien ya identificado? Hasta `max` tomas se
+ * aprende de ella cada `ms`. Después solo se vigila, la mitad de veces: hay que
+ * seguir comprobando que el rastreador no cambió de persona.
+ * @returns {'aprender'|'vigilar'|null}
+ */
+export function tocaMirar(r, ahora, ms, max) {
+  const completa = (r.tomas?.length ?? 0) >= max;
+  if (ahora - r.ultMejora < (completa ? ms * 2 : ms)) return null;
+  return completa ? 'vigilar' : 'aprender';
+}
