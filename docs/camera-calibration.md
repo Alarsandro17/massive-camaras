@@ -532,3 +532,7 @@ la confirmó, ni se la perdió de vista ni se cruzó con nadie (cajas solapadas 
 De la cara tapada no se aprende. A las 12:30:37 una toma de `p1` tapado dio 0,47 y pasó por
 descubierta: perdió el nombre sin salir. Ahora, si al volver a mirarlo está tapado y no se le
 perdió de vista ni se cruzó, se le devuelve. Límite: ese 20 % es una elección prudente, no una medida.
+
+**En vivo (12:33 a 12:38):** `p1` se tapó (0,40) y conservó el nombre. Al salir y volver tapado entró con
+otra pista (`#2`) y quedó sin nombre, como se busca. En la misma prueba, una persona al fondo
+recibió `Visitante 9` con una sola toma buena de 60 px reales; contra `Visitante 5` dio 0,41.
