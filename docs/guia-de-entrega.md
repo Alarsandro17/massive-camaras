@@ -33,10 +33,28 @@ está medido con suficientes personas como para que un hotel dependa de él.
 |---|---|---|
 | Un nombre | Se parece lo suficiente a esa persona registrada | Confirmarlo mirando a la persona |
 | `¿nombre?` | Duda: se parece, pero no lo suficiente | En «Identificaciones» → «Confirmar coincidencias»: «Sí, es…» o «No es nadie registrado» |
-| Solo un número | No sabe quién es | Nada. Es un resultado válido |
+| `Visitante 12` | ID automático: no sabe el nombre, pero ya vio ese rostro o lo acaba de guardar | Nada. Si vuelve, recibe el mismo número |
+| Sin nombre ni ID | Todavía no le vio bien la cara | Nada. Es un resultado válido |
 
 > **El sistema avisa; decide una persona.** No debe usarse para abrir puertas, negar la
 > entrada, cobrar ni acusar a nadie sin que alguien lo confirme.
+
+## ID automático
+
+Cuando ve bien un rostro nuevo, le da un número sin que nadie haga nada. Si la persona
+vuelve, busca su rostro entre los guardados y le pone el mismo número.
+
+- Los recuerda **14 días desde la última visita** (hasta 500 personas) y después los borra.
+- En «Identificaciones» se ven las visitas, se unen dos números de la misma persona y se
+  borra a alguien con «Olvidar a este visitante».
+- Una misma persona puede acabar con dos números, sobre todo si un día viene con
+  mascarilla y otro sin ella. También puede confundir a dos personas muy parecidas.
+- Se apaga con `"visitantes": false` en `servicio.config.json`, dentro de `rostros`.
+
+> **Guarda el rostro de todo el que se vea bien**, no solo de los clientes: también
+> visitas, proveedores, empleados y menores. La aceptación debe ser de cada persona; la
+> firma del hotel no cubre a sus huéspedes. Antes de usarlo con público: cámara apuntando
+> solo donde pasan quienes aceptaron, cartel visible y revisión de un abogado.
 
 ## Hasta dónde llega
 
@@ -84,6 +102,7 @@ Eso quita su registro facial de la PC. Los avisos ya enviados a Supabase se borr
 | Dato | Dónde está |
 |---|---|
 | Registro facial (números, no fotos) | Solo en la PC |
+| Rostros con ID automático (números, no fotos) | Solo en la PC, 14 días desde la última visita |
 | Rostros de las dudas sin resolver (números) | Solo en la PC, hasta que alguien responde |
 | Avisos: nombre, parecido, cámara y hora | En la PC y en Supabase |
 | Fotos, clips y grabación | Apagados en esta instalación |
