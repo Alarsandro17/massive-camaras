@@ -397,3 +397,8 @@ la misma luz y un solo tipo de mascarilla en el registro.
 
 **Luz:** a contraluz y con mascarilla, 0 tomas útiles; con la luz encendida, cara en el
 100 % de los fotogramas.
+
+**En vivo con la versión instalada (10:47):** `p1` entró con mascarilla y recibió su
+nombre con **0,758**, caras de 94-117 px (~3 m), 3 s después de la primera cara. La
+primera decisión no dio nombre; la segunda sí. A ~5 m (51-63 px, de perfil, movida),
+6 caras vistas en otra pasada y ningún nombre: con mascarilla no se promete esa distancia.
