@@ -3,6 +3,8 @@
 Cuenta personas que cruzan una línea y reconoce a los visitantes que vuelven
 (cara a menos de 4 m). Corre en una PC Windows junto a la cámara.
 
+Para quien lo va a usar: [guía de entrega](docs/guia-de-entrega.md).
+
 ## Instalar en otra PC
 
 Necesitas **Windows 10/11**, **Node.js 20+** y, mejor, una tarjeta gráfica.

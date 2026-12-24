@@ -1,0 +1,106 @@
+# MASSIVE CÁMARAS · Guía de entrega
+
+Versión piloto con una cámara · 24 de diciembre de 2026
+
+## Qué es
+
+Un programa que mira una cámara, detecta a las personas y avisa cuando reconoce a
+alguien registrado, también con lentes de sol, gorra o mascarilla. Corre en una PC con
+Windows conectada a la misma red que la cámara (Tapo C230).
+
+**Es un piloto.** Sirve para demostrarlo y probarlo en un lugar controlado. Todavía no
+está medido con suficientes personas como para que un hotel dependa de él.
+
+## Uso diario
+
+| Para | Haz esto |
+|---|---|
+| Encenderlo | Nada: arranca solo al iniciar sesión en Windows. A mano: `ARRANCAR-TODO.cmd` |
+| Verlo | Abre http://localhost:5173 en esa PC y entra con tu usuario |
+| Apagarlo | `APAGAR.cmd` |
+
+- Corre escondido, sin ventanas. Tarda alrededor de medio minuto en dar imagen, y unos
+  segundos más en poder reconocer a distancia.
+- Si uno de sus programas se cae, vuelve a abrirse solo.
+- Si el router le cambia la dirección a la cámara, la busca y se reconecta sola.
+- La PC debe quedar encendida, con la sesión iniciada y sin suspenderse.
+
+## Qué significa cada resultado
+
+| En pantalla | Significa | Qué hacer |
+|---|---|---|
+| Un nombre | Se parece lo suficiente a esa persona registrada | Confirmarlo mirando a la persona |
+| `¿nombre?` | Duda: se parece, pero no lo suficiente | En «Identificaciones» → «Confirmar coincidencias»: «Sí, es…» o «No es nadie registrado» |
+| Solo un número | No sabe quién es | Nada. Es un resultado válido |
+
+> **El sistema avisa; decide una persona.** No debe usarse para abrir puertas, negar la
+> entrada, cobrar ni acusar a nadie sin que alguien lo confirme.
+
+## Hasta dónde llega
+
+**Funciona mejor así:** a unos 3 metros, con luz de frente, mirando a la cámara unos
+segundos.
+
+Medido el 23 y 24 de diciembre a 3 metros, **con una sola persona registrada**:
+
+| Llevaba | La reconoció, sobre el total de decisiones |
+|---|---|
+| Nada | 18 de 18 |
+| Lentes de sol | 22 de 22 |
+| Gorra | 22 de 22 |
+| Mascarilla, registrada también con mascarilla | 22 de 22 |
+
+Las tres primeras filas se midieron con el límite de parecido anterior (0,363). Con el
+actual (0,50) todas las tomas con lentes de sol y con gorra quedan por encima.
+
+Con otra persona **no registrada**, su parecido más alto fue 0,43 sin nada y 0,27 con
+mascarilla. Con el límite actual no recibe el nombre; sin mascarilla puede salir como duda.
+
+**No está asegurado:**
+- Mascarilla a 5 metros: en la prueba no puso ningún nombre.
+- A contraluz o casi a oscuras: no encuentra la cara.
+- Familiares o personas muy parecidas: sin medir.
+- Un porcentaje de acierto para un hotel: son dos personas, un lugar y dos días.
+
+Detalle de las mediciones: [camera-calibration.md](camera-calibration.md).
+
+## Registrar y borrar personas
+
+- **Solo con su permiso**, y si es menor de edad, también el de su padre, madre o tutor.
+- El panel **aún no tiene un botón para registrar**: lo hace el equipo técnico.
+- Quien use mascarilla debe registrarse con ella y sin ella.
+- Para borrar a alguien, en la PC del sistema (cambia `ID` por su identificador):
+
+```powershell
+Invoke-RestMethod -Method Delete http://127.0.0.1:4000/api/v1/personas/ID
+```
+
+Eso quita su registro facial de la PC. Los avisos ya enviados a Supabase se borran allí.
+
+## Qué datos guarda
+
+| Dato | Dónde está |
+|---|---|
+| Registro facial (números, no fotos) | Solo en la PC |
+| Rostros de las dudas sin resolver (números) | Solo en la PC, hasta que alguien responde |
+| Avisos: nombre, parecido, cámara y hora | En la PC y en Supabase |
+| Fotos, clips y grabación | Apagados en esta instalación |
+
+El análisis de las caras se hace en la PC. A internet no se envían rostros.
+`servicio.config.json` y `mediamtx.yml` tienen contraseñas: no los compartas.
+
+## Si algo falla
+
+| Pasa esto | Prueba esto |
+|---|---|
+| No abre el panel | `ARRANCAR-TODO.cmd` y espera un minuto |
+| Cámara sin imagen | Mira que tenga corriente y que el modo privacidad de la app Tapo esté apagado. Espera dos minutos |
+| No reconoce a alguien | Más luz de frente, más cerca y mirando a la cámara |
+| Sigue igual | Envía al equipo técnico el archivo de hoy de la carpeta `registros` (lleva nombres: no lo publiques) |
+
+## Pendiente después de esta entrega
+
+1. Medir con más personas, familiares incluidos, a 4 y 5 metros y con otra luz.
+2. Botón para registrar personas desde el panel.
+3. Que los avisos no se pierdan si la PC se apaga sin internet: hoy esperan en memoria.
+4. Unirlo con el sistema del hotel (alertas y huéspedes). **Aún no están conectados.**
