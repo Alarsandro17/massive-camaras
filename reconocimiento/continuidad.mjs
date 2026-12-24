@@ -56,7 +56,8 @@ export function mismoNombreEnEscena(est, pistas, id, r) {
   for (const p of pistas) {
     const x = p.id === id || p.sinVer > 0 ? null : est.ident.get(p.id);
     if ((x?.tipo === 'persona' || x?.tipo === 'visitante') && x.id === r.id)
-      return { pista: p.id, similitud: x.similitud ?? 1 };   // sin parecido: el ID nació de su cara
+      // Conservado con la cara tapada: cede ante quien la enseña. Sin parecido: nació de su cara.
+      return { pista: p.id, similitud: x.tapada ? 0 : x.similitud ?? 1 };
   }
   return null;
 }
@@ -71,4 +72,49 @@ export function tocaMirar(r, ahora, ms, max) {
   const completa = (r.tomas?.length ?? 0) >= max;
   if (ahora - r.ultMejora < (completa ? ms * 2 : ms)) return null;
   return completa ? 'vigilar' : 'aprender';
+}
+
+/** Parte de la caja más pequeña que se tapan dos personas para darlas por cruzadas. */
+const CRUCE = 0.2;
+
+function seCruzan(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 && w * h > CRUCE * Math.min(a.w * a.h, b.w * b.h);
+}
+
+/**
+ * Al cruzarse dos personas el rastreador puede cambiarlas de número. Se apuntan en
+ * `est.cruzadas` hasta que la cara las confirme, y a quien iba tapado se le retira
+ * el ID ya: no hay cara con la que comprobarlo. Llamar en cada fotograma.
+ * @returns {Array<{pista:number, nombre:string}>} a quién se le retiró
+ */
+export function revisarCruces(est, pistas) {
+  est.cruzadas ??= new Set();
+  const vivas = new Set(pistas.map(p => p.id));
+  for (const id of est.cruzadas) if (!vivas.has(id)) est.cruzadas.delete(id);
+  const gente = pistas.filter(p => !p.objeto);
+  gente.forEach((a, i) => {
+    for (const b of gente.slice(i + 1))
+      if (seCruzan(a.caja, b.caja)) est.cruzadas.add(a.id).add(b.id);
+  });
+  const retiradas = [];
+  for (const id of est.cruzadas) {
+    if (!est.ident.get(id)?.tapada) continue;
+    const r = soltarIdentidad(est, id, { perdida: true });
+    if (r) retiradas.push({ pista: id, nombre: r.nombre });
+  }
+  return retiradas;
+}
+
+/**
+ * La cara de una pista ya identificada dejó de coincidir porque se la tapó. Si no se
+ * ha cruzado con nadie desde que se la confirmó, sigue siendo la misma persona.
+ * @param {{id:string}|null} registrado  a quién se parece tapada, con su propio mínimo
+ * @returns {'conserva'|'suelta'}
+ */
+export function alTaparse(est, id, r, registrado) {
+  if (est.cruzadas?.has(id) || (registrado && registrado.id !== r.id)) return 'suelta';
+  r.tapada = true;
+  return 'conserva';
 }

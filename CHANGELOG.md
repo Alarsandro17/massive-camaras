@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Quien se tapa la cara delante de la cámara conserva su ID mientras no se le pierda de
+  vista ni se cruce con otra persona.
 - Con la cara tapada, a un registrado se le exige 0,60 (`rostros.umbralTapada`) y no se
   plantean dudas: una visitante con mascarilla salió como «¿p1?» con 0,48.
 - A una cara tapada con mascarilla no se le da ID automático ni se aprende de ella: entre

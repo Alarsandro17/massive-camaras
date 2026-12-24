@@ -30,7 +30,7 @@ import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara, caraDescubierta, DESCUBIERTA_MIN } from './reconocimiento/calidad.mjs';
-import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, revisarCruces, alTaparse, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -656,6 +656,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   r.caraTam = cara.caja.w;
   r.ultMejora = Date.now();
   est.ident.set(pista.id, r);
+  if (libre && !porRopa) est.cruzadas?.delete(pista.id);
   est.previo.delete(pista.id);
   // La etiqueta que el panel pone sobre la caja en vivo.
   est.identidades.set(pista.id, r.tipo === 'pendiente' ? `¿${r.nombre}?` : r.nombre);
@@ -702,6 +703,16 @@ async function mejorarToma(est, c, p, r, carasFrame) {
   // ¿Sigue siendo la misma persona? Contra lo que ya se sabe de ESTA pista.
   r.tomas ??= [r.h0];
   const s = coseno(h, promedio(r.tomas));
+  const tapada = t.cara.score < CARA_LIBRE;
+  if (s < umbral && tapada) {
+    const yaTapada = r.tapada;
+    const que = alTaparse(est, p.id, r, registro?.tamano ? registro.identificar(h, Math.max(umbral, UMBRAL_TAPADA)) : null);
+    if (que === 'conserva') {
+      if (!yaTapada) log(`${c.id}: la pista #${p.id} se tapó la cara (${s.toFixed(2)}); conserva ${r.nombre} mientras no se la pierda de vista`);
+      return;                            // y de esta cara no se aprende
+    }
+  }
+  if (s >= umbral && !tapada) { r.tapada = false; est.cruzadas?.delete(p.id); }   // confirmada por la cara
   if (s < umbral) {
     log(`${c.id}: la pista #${p.id} ya no parece ${r.nombre} (${s.toFixed(2)}); se vuelve a identificar`);
     // Se recuerda quién era: si al volver a mirar la cara no apunta a OTRO
@@ -1100,6 +1111,8 @@ function arrancarCamara(c) {
           // A quien se dejó de ver se le retira el nombre hasta verle la cara.
           for (const x of revisarContinuidad(est, pistas))
             log(`${c.id}: pista #${x.pista} se perdió de vista; ${x.nombre} se confirma otra vez por la cara`);
+          for (const x of revisarCruces(est, pistas))
+            log(`${c.id}: pista #${x.pista} se cruzó con otra persona con la cara tapada; se le retira ${x.nombre}`);
           // Las pistas que el sistema da por personas. El rastreador
           // conserva otras más flojas para no perder a quien pasa tras un
           // obstáculo, pero esas no son gente: ni se cuentan, ni disparan

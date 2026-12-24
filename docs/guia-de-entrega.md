@@ -50,6 +50,8 @@ vuelve, busca su rostro entre los guardados y le pone el mismo número.
 - Probado en vivo el 24-dic-2026: dos personas, dos pasadas cada una, conservaron su número.
 - **Necesita la cara descubierta.** Gorra o lentes de sol no molestan; con mascarilla no da
   número, para no ponerle a alguien el de otra persona. A los registrados sí los busca.
+- Si se tapa delante de la cámara conserva su número, hasta que salga de la imagen o se
+  cruce con otra persona. Si entra ya tapada, sale sin número.
 - Una misma persona puede acabar con dos números. También puede confundir a dos personas
   muy parecidas.
 - Se apaga con `"visitantes": false` en `servicio.config.json`, dentro de `rostros`.
