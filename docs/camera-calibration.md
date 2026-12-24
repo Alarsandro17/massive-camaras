@@ -370,3 +370,28 @@ buenas) y 20:10 (0,49; 1 buena de 3), con la persona acercándose a la cámara.
 - A favor: en 623 tomas buenas de `p2` y `d1`, el máximo parecido con `p1` es 0,342.
 - En contra: son solo dos personas, y ninguna es familiar de `p1`, que sepamos.
 - Pendiente: medir a quienes conviven con `p1`, con su permiso y sin registrarlos.
+
+## Falsa identificación y mascarilla (24-dic-2026, 3 m)
+
+**El umbral 0,363 no es seguro con esta cámara.** Una persona sin registrar (`d2`), sin
+nada puesto, superó 0,363 contra `p1` en **9 de 16 decisiones** (máximo 0,427; las 11
+tomas buenas, todas por encima). Muchas tomas salieron movidas (35 de 46). El servicio
+instalado solo llegó a dudar (0,314). Otra ronda del mismo día, etiquetada también
+`d2` y descartada, quedó en 0,21 como máximo.
+
+Decisiones de `p1` que conservarían el nombre al subir el umbral:
+
+| Umbral | `d2` tomado por `p1` | `p1` sin nada, 3-5 m | Lentes de sol, 3 m | Gorra, 3 m | Mascarilla, 3 m |
+|---|---|---|---|---|---|
+| 0,363 | 56 % | 100 % | 100 % | 100 % | 70-73 % |
+| 0,45 | 0 % | 100 % | 100 % | 100 % | 14-35 % |
+| 0,50 | 0 % | 100 % | 100 % | 100 % | 0-13 % |
+| 0,55 | 0 % | 97-100 % | 100 % | 82 % | 0 % |
+
+**Registrar también con mascarilla** (`p1m`, 5 tomas, solo en referencias de prueba):
+`p1` con mascarilla pasa de 16/22 a 22/22, mínimo 0,656. Registro y medición con menos
+de un minuto de diferencia. **Falta** medir a otra persona con mascarilla: la cámara se
+cortó antes de esa toma. No activar hasta entonces.
+
+**Luz:** a contraluz y con mascarilla, 0 tomas útiles; con la luz encendida, cara en el
+100 % de los fotogramas.
