@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- A una cara tapada con mascarilla no se le da ID automático ni se aprende de ella: entre
+  dos personas tapadas el parecido llegó a 0,53. A los registrados se les sigue buscando.
 - Hasta 15 tomas por persona registrada (antes 10), para registrarla también con lentes y
   mascarilla a la vez.
 - La cara se sigue comprobando mientras la persona esté en la imagen; antes se dejaba de

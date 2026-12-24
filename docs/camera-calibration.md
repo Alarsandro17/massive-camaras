@@ -481,3 +481,23 @@ el familiar recibió otro número al taparse, y entre dos personas tapadas el pa
 **En vivo con las 15 tomas (12:10):** `p1` descubierto, 0,717. Al ponerse lentes y mascarilla la
 cara dejó de coincidir (0,34), se le volvió a identificar y salió `p1` con **0,644** un
 segundo después, con 2 tomas buenas.
+
+## ID automático y caras tapadas (24-dic-2026)
+
+A las 12:12 `p1`, con gorra, lentes y mascarilla, dio 0,17 contra sus tomas, recibió
+`Visitante 8` y 26 s después el servicio lo unió a `Visitante 7`, que era su familiar
+tapado: **0,53** entre dos personas distintas. El 0,50 se midió con caras descubiertas.
+
+La seguridad de YuNet delata la mascarilla. Tomas que pasan cada corte:
+
+| Tomas | n | 0,88 | 0,90 | 0,92 |
+|---|---|---|---|---|
+| Descubierta, nítida | 932 | 100 % | 94 % | 79 % |
+| Gorra / lentes de sol, nítida | 87 | 100 % | 100 % | 100 % |
+| Mascarilla, nítida | 134 | 55 % | 36 % | 0 % |
+| Lentes y mascarilla, nítida | 38 | 45 % | 8 % | 0 % |
+
+Con 0,90 en la mediana de las tomas: una cara tapada no recibe ni enseña ID automático; a
+los registrados se les sigue buscando. Límites: a veces una mascarilla sola pasa, y en una
+sesión con otra persona sin nada puesto (`descartada-d2`) solo pasó el 12 %: alguien así
+se quedaría sin ID. `rostros.descubiertaMin` lo ajusta en cada instalación.

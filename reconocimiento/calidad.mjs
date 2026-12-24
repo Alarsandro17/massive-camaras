@@ -59,3 +59,18 @@ export function calidadCara(rgb, lado, cara, lim = {}) {
   if (nitidez < nitidezMin) motivos.push('movida');
   return { ok: !motivos.length, motivos, frontal: +frontal.toFixed(2), brillo: Math.round(brillo), nitidez: Math.round(nitidez) };
 }
+
+/** Seguridad de YuNet por debajo de la cual se da la cara por tapada (medido con la C230). */
+export const DESCUBIERTA_MIN = 0.9;
+
+/**
+ * ¿Se ve la cara sin mascarilla? Con ella YuNet baja de ~0,935 a ~0,87; gorra y
+ * lentes de sol no lo bajan. Tapadas, dos personas distintas se parecen tanto como
+ * una consigo misma, así que ahí no se puede dar ni reconocer un ID automático.
+ * @param {number[]} seguridades  la del detector en cada toma; decide la mediana
+ */
+export function caraDescubierta(seguridades, corte = DESCUBIERTA_MIN) {
+  if (!seguridades.length) return false;
+  const s = [...seguridades].sort((a, b) => a - b);
+  return s[(s.length - 1) >> 1] >= corte;
+}

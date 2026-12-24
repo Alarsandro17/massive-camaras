@@ -29,7 +29,7 @@ import { Identificaciones, clasificar, dudaVigente, avisoIdentidad } from './rec
 import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
-import { calidadCara } from './reconocimiento/calidad.mjs';
+import { calidadCara, caraDescubierta, DESCUBIERTA_MIN } from './reconocimiento/calidad.mjs';
 import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
@@ -91,6 +91,7 @@ const identificaciones = cfgRostros.activo
   : null;
 // Cuánto por debajo del umbral se pregunta en vez de descartar.
 const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
+const CARA_LIBRE = cfgRostros.descubiertaMin ?? DESCUBIERTA_MIN;
 // Personas sin nombre: cada cara nueva recibe un número y se la reconoce si vuelve.
 const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
   ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14, umbralRepetido: cfgRostros.umbralRepetido ?? 0.45 })
@@ -473,7 +474,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   const q0 = calidadCara(lb, LADO, cara, cfgRostros.calidad);
   let m = est.muestras.get(pista.id);
   if (!m) { m = { lista: [], desde: Date.now(), mejor: null }; est.muestras.set(pista.id, m); }
-  m.lista.push({ h: h0, ok: q0.ok });
+  m.lista.push({ h: h0, ok: q0.ok, score: cara.score });
   const punt = cara.caja.w * (q0.frontal || 0.5) * (q0.ok ? 2 : 1);
   if (!m.mejor || punt > m.mejor.punt)
     m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame), caja: { ...pista.caja },
@@ -509,6 +510,8 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   // Quién era esta pista antes de retirarle el nombre (ver continuidad.mjs).
   const previo = est.previo.get(pista.id);
   let r = null, hallado = null;
+  // Tapada, solo se busca entre los registrados: un ID automático sería de cualquiera.
+  const libre = caraDescubierta(m.lista.map(x => x.score), CARA_LIBRE);
   // Con solo tomas flojas se pide más parecido: una cara borrosa de un
   // desconocido llegó a dar 0,43 contra la de otro.
   const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
@@ -520,13 +523,17 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // Dos a la vez con el mismo nombre: se lo queda quien más se parece. La otra
     // sigue sin nombre y se la vuelve a mirar.
     const rival = r && mismoNombreEnEscena(est, pistas, pista.id, r);
-    if (r && !dudaVigente(r, visitantes?.buscar(h, uVis), rival)) r = null;
+    if (r && !dudaVigente(r, libre ? visitantes?.buscar(h, uVis) : null, rival)) r = null;
     if (r && rival) {
       const cede = r.similitud <= rival.similitud;
       log(`${c.id}: las pistas #${pista.id} (${r.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${r.nombre} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
       if (cede) return { tipo: 'espera' };
       soltarIdentidad(est, rival.pista, { perdida: true });
     }
+  }
+  if (!r && visitantes && !libre) {
+    if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} con la cara tapada: sin ID automático`);
+    return { tipo: 'espera' };
   }
   if (!r && visitantes) {
     hallado = visitantes.buscar(h, uVis);
@@ -704,6 +711,7 @@ async function mejorarToma(est, c, p, r, carasFrame) {
     return;
   }
   if (toca === 'vigilar') return;       // sigue siendo la misma; no hace falta más
+  if (r.tipo === 'visitante' && t.cara.score < CARA_LIBRE) return;   // tapada: no se aprende
   // El ID se lo dio la ropa: antes de aprender esta cara, tiene que ser la suya.
   if (r.tipo === 'visitante' && r.porRopa && visitantes) {
     const que = visitantes.trasRopa(r.id, h, cfgRostros.umbralAprender ?? 0.55);

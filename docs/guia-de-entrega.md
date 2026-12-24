@@ -48,8 +48,10 @@ vuelve, busca su rostro entre los guardados y le pone el mismo número.
 - En «Identificaciones» se ven las visitas, se unen dos números de la misma persona y se
   borra a alguien con «Olvidar a este visitante».
 - Probado en vivo el 24-dic-2026: dos personas, dos pasadas cada una, conservaron su número.
-- Una misma persona puede acabar con dos números, sobre todo si un día viene con
-  mascarilla y otro sin ella. También puede confundir a dos personas muy parecidas.
+- **Necesita la cara descubierta.** Gorra o lentes de sol no molestan; con mascarilla no da
+  número, para no ponerle a alguien el de otra persona. A los registrados sí los busca.
+- Una misma persona puede acabar con dos números. También puede confundir a dos personas
+  muy parecidas.
 - Se apaga con `"visitantes": false` en `servicio.config.json`, dentro de `rostros`.
 
 > **Guarda el rostro de todo el que se vea bien**, no solo de los clientes: también
