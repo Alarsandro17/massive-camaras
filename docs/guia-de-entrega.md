@@ -47,6 +47,7 @@ vuelve, busca su rostro entre los guardados y le pone el mismo número.
 - Los recuerda **14 días desde la última visita** (hasta 500 personas) y después los borra.
 - En «Identificaciones» se ven las visitas, se unen dos números de la misma persona y se
   borra a alguien con «Olvidar a este visitante».
+- Probado en vivo el 24-dic-2026: dos personas, dos pasadas cada una, conservaron su número.
 - Una misma persona puede acabar con dos números, sobre todo si un día viene con
   mascarilla y otro sin ella. También puede confundir a dos personas muy parecidas.
 - Se apaga con `"visitantes": false` en `servicio.config.json`, dentro de `rostros`.
@@ -77,6 +78,8 @@ Con otra persona **no registrada**, su parecido más alto fue 0,43 sin nada y 0,
 mascarilla. Con el límite actual no recibe el nombre; sin mascarilla puede salir como duda.
 
 **No está asegurado:**
+- El conteo de entradas, salidas y aforo: la línea hay que ajustarla en cada sitio. En el
+  piloto no lo está y el número no es correcto.
 - Mascarilla a 5 metros: en la prueba no puso ningún nombre.
 - A contraluz o casi a oscuras: no encuentra la cara.
 - Familiares o personas muy parecidas: sin medir.

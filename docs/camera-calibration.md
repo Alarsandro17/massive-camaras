@@ -431,3 +431,21 @@ Se elige 0,50 y no 0,45 por quedar lejos del 0,43. Límites: cuatro personas, un
 tres días; una pareja de números de la prueba en vivo (0,4964) seguiría sin unirse sola
 en la primera decisión. En otra cámara, con peor imagen, dos personas distintas llegaron
 a 0,64: hay que medirlo en cada instalación.
+
+**Confirmado en vivo (11:42-11:45, versión instalada, umbral 0,50):** dos personas, de a
+una, dos pasadas cada una, a ~3 m.
+
+| Hora | Resultado | Parecido |
+|---|---|---|
+| 11:42:45 | Visitante 5, nuevo | - |
+| 11:43:07 | Visitante 4 (visto antes de reiniciar) | 0,671 |
+| 11:44:39 | Visitante 5 | 0,625 |
+| 11:45:14 | Visitante 4 | 0,523 |
+
+Ningún número repetido ni cambiado. Entre las caras guardadas de los dos, parecido máximo
+0,36; no hay mezcla. La última pasada habría dado un número nuevo con 0,55. Límites: dos
+personas, unos dos minutos entre pasadas, misma ropa y misma luz.
+
+En la misma prueba el aforo quedó en 2 con la sala vacía: con la cámara en esta posición,
+entrar en la imagen contaba como salida y salir de ella como entrada. La línea de conteo
+no está ajustada a este sitio.
