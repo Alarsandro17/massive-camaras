@@ -2,8 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { mantener, PARTES } from '../vigilante.mjs';
 
 function escenario() {
@@ -57,10 +59,31 @@ test('con un proceso de verdad: muere y lo sustituye otro', async () => {
   assert.notEqual(pids[0], pids[1]);
 });
 
-test('vigila los tres programas, y arrancar cierra antes lo anterior', () => {
+test('vigila los tres programas', () => {
   assert.deepEqual(PARTES.map(p => p.nombre), ['medios', 'servicio', 'panel']);
-  const leer = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  assert.match(leer('ARRANCAR-TODO.cmd'), /call .*APAGAR\.cmd/);
-  const apagar = leer('APAGAR.cmd');
-  assert.ok(apagar.indexOf('vigilante') < apagar.indexOf('mediamtx,ffmpeg'), 'primero el vigilante, o volvería a abrir el resto');
+});
+
+test('APAGAR.cmd cierra lo de su carpeta y no toca lo de otra', { skip: process.platform !== 'win32' }, async () => {
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'mc apagar '));
+  const abiertos = [];
+  const abre = (carpeta, nombre) => new Promise(ok => {
+    fs.mkdirSync(path.join(raiz, carpeta, path.dirname(nombre)), { recursive: true });
+    const f = path.join(raiz, carpeta, nombre);
+    fs.writeFileSync(f, 'setTimeout(() => {}, 60000); console.log("ya");');
+    const p = spawn(process.execPath, [f], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    p.fin = new Promise(r => p.on('exit', () => r(true)));
+    abiertos.push(p); p.stdout.once('data', () => ok(p));
+  });
+  try {
+    const mios = await Promise.all(['vigilante.mjs', 'servicio.mjs', 'panel/servir.js'].map(n => abre('hotel (1)', n)));
+    const ajeno = await abre('otro', 'servicio.mjs');
+    for (const n of ['APAGAR.cmd', 'APAGAR.ps1']) fs.copyFileSync(new URL('../' + n, import.meta.url), path.join(raiz, 'hotel (1)', n));
+    execFileSync('cmd.exe', ['/d', '/c', '.\\APAGAR.cmd', 'callado'], { cwd: path.join(raiz, 'hotel (1)'), windowsHide: true, stdio: 'ignore' });
+    assert.deepEqual(await Promise.all(mios.map(p => Promise.race([p.fin, new Promise(r => setTimeout(r, 3000, false))]))), [true, true, true]);
+    assert.equal(ajeno.exitCode, null, 'el de otra carpeta sigue vivo');
+  } finally {
+    for (const p of abiertos) p.kill();
+    await Promise.all(abiertos.map(p => p.fin));
+    fs.rmSync(raiz, { recursive: true, force: true });
+  }
 });

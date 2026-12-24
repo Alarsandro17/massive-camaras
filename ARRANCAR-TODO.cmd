@@ -29,7 +29,6 @@ REM Un mediamtx o un ffmpeg de una sesion anterior se queda con la camara y
 REM con los puertos, y entonces nada funciona sin que se vea por que.
 echo   Cerrando lo que hubiera abierto...
 call "%~dp0APAGAR.cmd" callado
-timeout /t 3 /nobreak >nul
 
 if /i "%~1"=="ventanas" goto ventanas
 
@@ -46,10 +45,10 @@ REM MediaMTX tarda unos segundos en abrir la camara. Sin esta espera el
 REM servicio arranca antes de que haya flujo y se pasa un rato reintentando.
 timeout /t 7 /nobreak >nul
 echo   [2/3] Servicio de deteccion...
-start "MASSIVE - servicio" cmd /k node servicio.mjs
+start "MASSIVE - servicio" cmd /k node "%~dp0servicio.mjs"
 timeout /t 4 /nobreak >nul
 echo   [3/3] Panel web...
-start "MASSIVE - panel" cmd /k "cd panel && node servir.js"
+start "MASSIVE - panel" cmd /k node "%~dp0panel\servir.js"
 timeout /t 3 /nobreak >nul
 
 :listo
