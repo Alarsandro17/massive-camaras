@@ -449,3 +449,8 @@ personas, unos dos minutos entre pasadas, misma ropa y misma luz.
 En la misma prueba el aforo quedó en 2 con la sala vacía: con la cámara en esta posición,
 entrar en la imagen contaba como salida y salir de ella como entrada. La línea de conteo
 no está ajustada a este sitio.
+
+**Las dos personas juntas (11:47-11:49):** `Visitante 4` recibió su número (0,739). La otra
+persona salió como «¿p1?» (0,431) durante 48 s, cuando su cara daba **0,844** contra
+`Visitante 5`: la duda con un registrado se miraba antes y tapaba al visitante. Corregido
+(`dudaVigente`). Los números de pista no cambiaron: no consta que el cruce se probara.

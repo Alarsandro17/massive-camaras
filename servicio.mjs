@@ -25,7 +25,7 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Lupa, zonaCabeza, recortar, deLupa } from './reconocimiento/lupa.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
-import { Identificaciones, clasificar, avisoIdentidad } from './reconocimiento/identificaciones.mjs';
+import { Identificaciones, clasificar, dudaVigente, avisoIdentidad } from './reconocimiento/identificaciones.mjs';
 import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
@@ -509,6 +509,9 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   // Quién era esta pista antes de retirarle el nombre (ver continuidad.mjs).
   const previo = est.previo.get(pista.id);
   let r = null, hallado = null;
+  // Con solo tomas flojas se pide más parecido: una cara borrosa de un
+  // desconocido llegó a dar 0,43 contra la de otro.
+  const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
   if (registro?.tamano) {
     const mejor = registro.candidato(h);
     const estado = clasificar(mejor?.similitud, umbral, MARGEN_DUDA);
@@ -517,17 +520,15 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     // Dos a la vez con el mismo nombre: se lo queda quien más se parece. La otra
     // sigue sin nombre y se la vuelve a mirar.
     const rival = r && mismoNombreEnEscena(est, pistas, pista.id, r);
-    if (rival) {
-      const cede = r.tipo === 'pendiente' || r.similitud <= rival.similitud;
+    if (r && !dudaVigente(r, visitantes?.buscar(h, uVis), rival)) r = null;
+    if (r && rival) {
+      const cede = r.similitud <= rival.similitud;
       log(`${c.id}: las pistas #${pista.id} (${r.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${r.nombre} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
       if (cede) return { tipo: 'espera' };
       soltarIdentidad(est, rival.pista, { perdida: true });
     }
   }
   if (!r && visitantes) {
-    // Con solo tomas flojas se pide más parecido: una cara borrosa de un
-    // desconocido llegó a dar 0,43 contra la de otro.
-    const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
     hallado = visitantes.buscar(h, uVis);
     // Y cada toma buena por separado: una de frente puede reconocerle aunque
     // el promedio (con otra de lado) no llegue. Medido con ChokePoint (25

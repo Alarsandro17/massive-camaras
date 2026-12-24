@@ -195,6 +195,15 @@ export function clasificar(similitud, umbral, margen) {
 }
 
 /**
+ * ¿Sigue en pie la duda «¿es fulano?»? No, si la cara se parece más a un visitante
+ * que ya tiene número, o si fulano está a la vista en otra pista (`rival`).
+ */
+export function dudaVigente(r, visto, rival) {
+  if (r.tipo !== 'pendiente') return true;
+  return !rival && !(visto?.similitud > r.similitud);
+}
+
+/**
  * El aviso que sale al decidir quién es alguien, o null si no toca.
  * Uno por visita, y solo de registrados: una duda se avisa como duda. Lleva
  * nombre y parecido, nunca la huella (`r` sí la tiene).
