@@ -188,7 +188,8 @@ export class Catalogo {
     const p = this.personas.get(id) || { id, nombre, huellas: [], alta: new Date().toISOString(), ...extra };
     p.nombre = nombre;
     p.huellas.push(huella instanceof Float32Array ? huella : Float32Array.from(huella));
-    if (p.huellas.length > 10) p.huellas.shift();   // tope por persona
+    // Tope por persona: cinco tomas sin nada, cinco con mascarilla y cinco con lentes y mascarilla.
+    if (p.huellas.length > 15) p.huellas.shift();
     this.personas.set(id, p);
     return p;
   }

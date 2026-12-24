@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Hasta 15 tomas por persona registrada (antes 10), para registrarla también con lentes y
+  mascarilla a la vez.
 - La cara se sigue comprobando mientras la persona esté en la imagen; antes se dejaba de
   mirar tras 8 tomas y un cambio de persona al cruzarse pasaba inadvertido.
 - Una duda con un registrado («¿p1?») ya no tapa el número de quien se parece más a un

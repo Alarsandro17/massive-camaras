@@ -460,3 +460,20 @@ persona salió como «¿p1?» (0,431) durante 48 s, cuando su cara daba **0,844*
 la cara (0,717); `Visitante 4` conservó su número. Parecido entre los dos: 0,29. Tras el
 cruce la cara de `Visitante 4` no se volvió a comprobar: se dejaba de mirar al completar 8
 tomas. Corregido después (`tocaMirar`); falta repetir el cruce con la corrección.
+
+## Lentes y mascarilla a la vez (24-dic-2026, 3 m)
+
+Sin registro propio, `p1` da 0,36 y el sistema le creó un número nuevo. Con cinco tomas
+registradas con las dos prendas (`p1ml`), medido un minuto después:
+
+| Contra `p1ml` | n | Mediana | Extremo |
+|---|---|---|---|
+| `p1`, lentes y mascarilla | 59 | 0,67 | mín. 0,39; 52 de 59 sobre 0,50 |
+| `p1`, solo tomas nítidas | 19 | - | mín. 0,55 |
+| Familiar de `p1`, lentes y mascarilla | 44 | 0,18-0,25 | **máx. 0,34** |
+| Visitantes 4 y 5, sin nada | - | - | máx. 0,20 y 0,27 |
+
+En las decisiones del familiar (21), ninguna falsa ni dudosa con 0,50. Límites: una sola
+persona ajena, los mismos lentes, mismo día y misma luz. Con ID automático no se resuelve:
+el familiar recibió otro número al taparse, y entre dos personas tapadas el parecido llegó a
+0,46, cerca del mínimo de 0,50.
