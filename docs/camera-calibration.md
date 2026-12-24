@@ -506,3 +506,20 @@ se quedaría sin ID. `rostros.descubiertaMin` lo ajusta en cada instalación.
 cara durante 39 s y la persona quedó sin nombre ni número. Al quitarse la gorra salió `p1`
 con 0,750, en 2 tomas buenas. No se creó ningún visitante. La regla de cara tapada no llegó
 a actuar: no hubo cara que juzgar; queda comprobada con pruebas automáticas.
+
+## Mínimo para caras tapadas (24-dic-2026)
+
+A las 12:20 y 12:21 el familiar de `p1`, con la cara tapada, salió como «¿p1?» (0,477 y
+0,4435; no llegó a darle el nombre). Solo se parecía a las tomas de `p1` con lentes y
+mascarilla (0,48); con las otras diez, 0,20 como máximo. En la medición de las 12:06 había
+dado 0,34: una sola sesión se quedó corta.
+
+| Cara tapada, decisión con 2 tomas nítidas | n | Mediana | 0,50 | 0,60 | 0,65 |
+|---|---|---|---|---|---|
+| `p1`, mascarilla | 41 | 0,70 | 100 % | 100 % | 93 % |
+| `p1`, lentes y mascarilla | 18 | 0,68 | 100 % | 100 % | 67 % |
+| Otras dos personas | 63 | 0,15-0,22 | 0 % | 0 % | 0 % |
+
+Con la cara tapada se piden **0,60** (`rostros.umbralTapada`) y no se plantean dudas. De 748
+caras nítidas de registrados sin mascarilla, 1 perdería el nombre. Límites: `p1` se midió el
+mismo día de su registro; en vivo, tapado, dio 0,644, con poco margen.

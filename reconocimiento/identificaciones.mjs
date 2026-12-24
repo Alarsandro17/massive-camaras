@@ -195,6 +195,16 @@ export function clasificar(similitud, umbral, margen) {
 }
 
 /**
+ * Lo mismo, según se vea la cara. Tapada, dos personas se parecen más (medido: hasta
+ * 0,48 contra quien se registró con lentes y mascarilla): se pide `umbralTapada` y no
+ * se plantean dudas, que solo invitarían a confirmar a quien no es.
+ */
+export function clasificarCara(similitud, { umbral, margen, libre, umbralTapada }) {
+  return libre ? clasificar(similitud, umbral, margen)
+               : clasificar(similitud, Math.max(umbral, umbralTapada), 0);
+}
+
+/**
  * ¿Sigue en pie la duda «¿es fulano?»? No, si la cara se parece más a un visitante
  * que ya tiene número, o si fulano está a la vista en otra pista (`rival`).
  */

@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Con la cara tapada, a un registrado se le exige 0,60 (`rostros.umbralTapada`) y no se
+  plantean dudas: una visitante con mascarilla salió como «¿p1?» con 0,48.
 - A una cara tapada con mascarilla no se le da ID automático ni se aprende de ella: entre
   dos personas tapadas el parecido llegó a 0,53. A los registrados se les sigue buscando.
 - Hasta 15 tomas por persona registrada (antes 10), para registrarla también con lentes y

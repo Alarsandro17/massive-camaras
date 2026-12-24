@@ -25,7 +25,7 @@ import { Rostros, MejorCara, aLetterbox, deLetterbox, UMBRAL_COSENO } from './re
 import { Lupa, zonaCabeza, recortar, deLupa } from './reconocimiento/lupa.mjs';
 import { Registro } from './reconocimiento/registro.mjs';
 import { decodificarImagen, fotoALetterbox, elegirCara } from './reconocimiento/foto.mjs';
-import { Identificaciones, clasificar, dudaVigente, avisoIdentidad } from './reconocimiento/identificaciones.mjs';
+import { Identificaciones, clasificarCara, dudaVigente, avisoIdentidad } from './reconocimiento/identificaciones.mjs';
 import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
@@ -92,6 +92,7 @@ const identificaciones = cfgRostros.activo
 // Cuánto por debajo del umbral se pregunta en vez de descartar.
 const MARGEN_DUDA = cfgRostros.margenDuda ?? 0.08;
 const CARA_LIBRE = cfgRostros.descubiertaMin ?? DESCUBIERTA_MIN;
+const UMBRAL_TAPADA = cfgRostros.umbralTapada ?? 0.6;
 // Personas sin nombre: cada cara nueva recibe un número y se la reconoce si vuelve.
 const visitantes = cfgRostros.activo && cfgRostros.visitantes !== false
   ? new Visitantes(path.join(AQUI, 'reconocimiento/visitantes.json'), { dias: cfgRostros.visitantesDias ?? 14, umbralRepetido: cfgRostros.umbralRepetido ?? 0.45 })
@@ -517,7 +518,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   const uVis = (cfgRostros.umbralVisitante ?? umbral) + (buenas.length ? 0 : (cfgRostros.extraFlojas ?? 0.08));
   if (registro?.tamano) {
     const mejor = registro.candidato(h);
-    const estado = clasificar(mejor?.similitud, umbral, MARGEN_DUDA);
+    const estado = clasificarCara(mejor?.similitud, { umbral, margen: MARGEN_DUDA, libre, umbralTapada: UMBRAL_TAPADA });
     if (estado) r = { tipo: estado === 'reconocida' ? 'persona' : 'pendiente', estado,
                       id: mejor.id, nombre: mejor.nombre, similitud: mejor.similitud };
     // Dos a la vez con el mismo nombre: se lo queda quien más se parece. La otra
