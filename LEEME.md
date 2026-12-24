@@ -31,7 +31,9 @@ en el repositorio.
 Estos dos archivos tienen contraseñas y **no se suben a git**.
 
 ## Arrancar
-`ARRANCAR-TODO.cmd` abre MediaMTX, el servicio y el panel.
+`ARRANCAR-TODO.cmd` enciende MediaMTX, el servicio y el panel. Corren escondidos, sin
+ventanas que se puedan cerrar por error, y si uno se cae vuelve solo (`vigilante.mjs`).
+Para apagarlo: `APAGAR.cmd`. Para ver las tres ventanas: `ARRANCAR-TODO.cmd ventanas`.
 - Panel: http://localhost:5173 (entra con tu usuario del panel).
 - API: http://localhost:4000/api/v1/
 

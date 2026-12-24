@@ -45,3 +45,17 @@ export function revisarContinuidad(est, pistas) {
 export function mismaVisita(previo, r) {
   return !!previo && previo.id === r.id && previo.tipo === r.tipo;
 }
+
+/**
+ * Nadie está dos veces en la misma imagen: ¿otra persona que se está viendo AHORA
+ * ya tiene el nombre de `r`? Las pistas que no se ven en este fotograma no
+ * cuentan: puede ser la misma persona, con otro número.
+ * @returns {{pista:number, similitud:number}|null}
+ */
+export function mismoNombreEnEscena(est, pistas, id, r) {
+  for (const p of pistas) {
+    const x = p.id === id || p.sinVer > 0 ? null : est.ident.get(p.id);
+    if (x?.tipo === 'persona' && x.id === r.id) return { pista: p.id, similitud: x.similitud };
+  }
+  return null;
+}

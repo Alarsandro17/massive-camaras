@@ -30,7 +30,7 @@ import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara } from './reconocimiento/calidad.mjs';
-import { soltarIdentidad, revisarContinuidad, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -514,6 +514,15 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
     const estado = clasificar(mejor?.similitud, umbral, MARGEN_DUDA);
     if (estado) r = { tipo: estado === 'reconocida' ? 'persona' : 'pendiente', estado,
                       id: mejor.id, nombre: mejor.nombre, similitud: mejor.similitud };
+    // Dos a la vez con el mismo nombre: se lo queda quien más se parece. La otra
+    // sigue sin nombre y se la vuelve a mirar.
+    const rival = r && mismoNombreEnEscena(est, pistas, pista.id, r);
+    if (rival) {
+      const cede = r.tipo === 'pendiente' || r.similitud <= rival.similitud;
+      log(`${c.id}: las pistas #${pista.id} (${r.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${r.nombre} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
+      if (cede) return { tipo: 'espera' };
+      soltarIdentidad(est, rival.pista, { perdida: true });
+    }
   }
   if (!r && visitantes) {
     // Con solo tomas flojas se pide más parecido: una cara borrosa de un

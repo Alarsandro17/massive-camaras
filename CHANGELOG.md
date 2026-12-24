@@ -3,6 +3,10 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Dos personas a la vista no pueden recibir el mismo nombre: se lo queda quien más se
+  parece y la otra sigue sin nombre.
+- El sistema corre sin ventanas (`vigilante.mjs`): cerrar una lo apagaba. Si un
+  programa se cae, vuelve a arrancar. `APAGAR.cmd` para apagarlo.
 - `rostros.umbral` pasa de 0,363 a **0,5** en la configuración de ejemplo: con 0,363
   una persona sin registrar habría recibido el nombre de otra en 9 de 16 decisiones.
 - La cámara se encuentra sola cuando el router le cambia la dirección
