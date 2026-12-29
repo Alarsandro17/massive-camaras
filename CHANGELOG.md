@@ -3,6 +3,8 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- «Ver clips» y «Ver tramo» enseñan 20 s como mucho, desde que la persona llega. Antes
+  salía la visita entera (hasta 55 min) y, al cambiar de trozo grabado, no se paraba.
 - `APAGAR.cmd` cierra el sistema aunque se abriera con una ruta corta de Windows
   (`C:\Users\RUNNER~1`): no cerraba nada, y por eso fallaban las pruebas en GitHub.
 - Un número nuevo pide 3 tomas buenas de la cara (2 si la persona se va). Antes nacía con 1

@@ -1655,7 +1655,9 @@ async function cargarIdentificaciones(op = {}) {
     fila.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => resolverIdent(id, b.dataset.acc)));
     fila.querySelector('[data-tramo]')?.addEventListener('click', () => {
       const i = identItems.find(x => x.id === id);
-      if (i) verEnGrabacion(i.camara, Date.parse(i.ts) - 3000);
+      if (!i) return;
+      const c = tramoClip(Date.parse(i.ts), Date.parse(i.ts) + 10000);
+      verEnGrabacion(i.camara, c.ini, c.hasta);
     });
     fila.querySelector('[data-etiquetar]')?.addEventListener('click', e => etiquetarVisitante(e.currentTarget.dataset.etiquetar));
   });
@@ -2305,18 +2307,27 @@ function moverCursor() {
   const v = $('#grabVideo');
   if (grab.t0 == null) { c.classList.add('oculto'); return; }
   const t = grab.t0 + (v.currentTime || 0) * 1000;
-  // Clip de un visitante: se para donde termina su aparición (más un margen),
-  // no al final del trozo de 5 min. Darle a ▶ otra vez sigue viendo.
-  if (grab.hasta && t >= grab.hasta && !v.paused) { grab.hasta = null; v.pause(); }
   c.style.left = pctT(t) + '%';
   c.classList.remove('oculto');
   $('#grabHora').textContent = new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })
     + (grab.calidad ? (grab.calidad === 'alta' ? ' · alta calidad' : ' · calidad reducida (sin personas)') : '');
 }
 
-/** Reproduce desde el instante t (ms). Si cae en un hueco sin grabación, va al siguiente trozo grabado. */
-function reproducirEn(t) {
-  grab.hasta = null;   // ir a otro momento a mano anula la parada del clip
+/**
+ * Qué parte de una visita enseña su clip: desde 8 s antes de reconocerla (así se la ve
+ * llegar) y 20 s como mucho. El resto de la visita sigue en la línea de tiempo.
+ */
+const CLIP_MS = 20000;
+function tramoClip(ini, fin) {
+  const desde = ini - 8000;
+  return { ini: desde, hasta: Math.min(fin + 2000, desde + CLIP_MS) };
+}
+
+/**
+ * Reproduce desde el instante t (ms). Si cae en un hueco sin grabación, va al siguiente
+ * trozo grabado. Con `hasta` es un clip y se queda ahí; sin él, sigue viendo.
+ */
+function reproducirEn(t, hasta = null) {
   let ini = t;
   if (grab.rec.length && !grab.rec.some(r => t >= r.ini && t < r.fin)) {
     // Un hueco corto (un reinicio) se salta; uno largo NO: saltar a otra hora
@@ -2341,7 +2352,8 @@ function reproducirEn(t) {
   // En baja, solo hasta donde empieza la alta: si no, quien toca un poco antes
   // de que llegue alguien veía toda la visita en calidad reducida.
   if (!enAlta) { const sa = (grab.alta || []).find(r => r.ini > ini); if (sa) finTr = Math.min(finTr, sa.ini); }
-  const dur = Math.max(3, Math.min(300, Math.round((finTr - ini) / 1000)));
+  if (hasta) finTr = Math.min(finTr, hasta);
+  const dur = Math.max(hasta ? 1 : 3, Math.min(300, Math.round((finTr - ini) / 1000)));
   grab.calidad = enAlta ? 'alta' : 'baja';
   v.src = `${grab.base}/get?path=${encodeURIComponent(ruta)}&start=${encodeURIComponent(new Date(ini).toISOString())}&duration=${dur}&format=mp4`;
   // Al acabar el trozo, sigue con lo que venga (otra calidad u otro trozo).
@@ -2350,12 +2362,13 @@ function reproducirEn(t) {
     // Lo que de verdad duró (cerca del final, el trozo puede ser más corto).
     const visto = Math.min(dur, v.currentTime || dur);
     const sig = ini + visto * 1000 + 50;
+    if (hasta && sig > hasta - 1000) { $('#grabHora').textContent = 'Fin del clip. Para ver más, toca la línea de tiempo.'; return; }
     // La grabación sigue creciendo: al llegar a lo último conocido se piden
     // las listas otra vez. Antes decía «no se estaba grabando», y era falso.
     const finConocido = grab.rec.reduce((m, r) => Math.max(m, r.fin), 0);
     if (sig > finConocido - 2000) { await cargarGrabacion(); if (grab.t0 !== ini) return; }
     if (visto < 1) { $('#grabHora').textContent = 'Has llegado a lo último grabado.'; return; }
-    reproducirEn(sig);
+    reproducirEn(sig, hasta);
   };
   v.onerror = () => { $('#grabHora').textContent = 'Ese tramo aún se está escribiendo o ya se borró. Prueba unos segundos antes.'; };
   v.play().catch(() => {});
@@ -2470,6 +2483,8 @@ async function verApariciones(id, fila) {
     if (!ap.length) { caja.innerHTML = '<small style="color:var(--tinta-3)">No hay clips de este visitante en los últimos 7 días.</small>'; pintarLinea(); return; }
     const dur = x => Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.ini)) / 1000));
     const durTxt = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+    // Lo que dura el clip, no la visita; cuánto estuvo se lee al pasar el ratón.
+    const durClip = x => { const c = tramoClip(Date.parse(x.ini), Date.parse(x.fin)); return Math.round((c.hasta - c.ini) / 1000); };
     // ¿Hay vídeo de cada clip? Se pregunta al servidor de reproducción por
     // cada cámara implicada (una vez), y el que cae fuera queda desactivado.
     const recDe = {};
@@ -2486,12 +2501,13 @@ async function verApariciones(id, fila) {
     const conV = ap.filter(conVideo).length;
     caja.innerHTML = `<small style="width:100%;color:var(--tinta-3)">${conV} clip${conV === 1 ? '' : 's'} con vídeo en los últimos 7 días${conV < ap.length ? ` · ${ap.length - conV} de antes de que empezara la grabación` : ''}</small>` +
       ap.map((x, k) => conVideo(x)
-        ? `<button data-k="${k}">▶ ${horaCorta(x.ini)}${x.aprox ? '' : ' · ' + durTxt(dur(x))}${x.enCurso ? ' · ahora' : ''}</button>`
+        ? `<button data-k="${k}"${x.aprox ? '' : ` title="Estuvo ${durTxt(dur(x))}"`}>▶ ${horaCorta(x.ini)} · ${durClip(x)} s${x.enCurso ? ' · ahora' : ''}</button>`
         : `<button disabled title="No se estaba grabando en ese momento">${horaCorta(x.ini)} · sin vídeo</button>`).join('');
     caja.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
       const x = ap[+b.dataset.k];
       caja.querySelectorAll('[data-k]').forEach(o => o.classList.toggle('principal', o === b));
-      verEnGrabacion(x.camara, Date.parse(x.ini) - 8000, Date.parse(x.fin) + 2000);   // la cara se reconoce unos segundos después de que la persona entra
+      const c = tramoClip(Date.parse(x.ini), Date.parse(x.fin));
+      verEnGrabacion(x.camara, c.ini, c.hasta);
     }));
     if ($('#grabCam').value === (ap[0]?.camara)) pintarLinea();
   } catch { caja.innerHTML = '<small>Sin conexión con el aparato.</small>'; }
@@ -2507,8 +2523,7 @@ async function verEnGrabacion(camara, t, hasta = null) {
   // otra cámara a esa hora sin avisar.
   if (camara && grab.cam !== camara) { $('#grabHora').textContent = 'No hay grabación de esa cámara (se quitó o aún no ha grabado).'; return; }
   ventana(600, t);
-  reproducirEn(t);
-  grab.hasta = hasta;
+  reproducirEn(t, hasta);
 }
 
 cargarGrabacion();
