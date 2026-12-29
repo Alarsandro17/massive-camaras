@@ -197,7 +197,7 @@ sin repetir; la última, 30 s más):
 
 | `proveedores` | `deteccion.tam` | fps | ms entre fotogramas, mediana / p95 |
 |---|---|---|---|
-| WebGPU (por defecto) | 1280x736 (por defecto) | 1,5 | 544 / 1471 |
+| WebGPU | 1280x736 (el ejemplo hasta el 29-dic-2026) | 1,5 | 544 / 1471 |
 | DirectML | 1280x736 | 2,1 | 429 / 791 |
 | DirectML | 640x640 | 5,1-5,9 | 162 / 321 |
 
@@ -215,8 +215,9 @@ El número depende de cada PC. La primera detección tardó 8 s.
 La carga de los demás programas no fue igual en las tres medidas.
 
 El rastreador está pensado para 5 fps. Todas las pruebas a 5 m se hicieron con
-DirectML a 640. Los valores del ejemplo no se cambian: 1280x736 se eligió para
-otra cámara y otra PC, y falta comparar cuánta gente lejana detecta cada tamaño.
+DirectML a 640. Desde el 29-dic-2026 la configuración de ejemplo trae esa misma
+combinación, porque es la de la C230; 1280x736 se eligió para otra cámara y otra PC.
+Falta comparar cuánta gente lejana detecta cada tamaño.
 
 ## ⚠ Hallazgo: el corte de distancia del servicio
 

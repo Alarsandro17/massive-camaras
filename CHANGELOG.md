@@ -5,6 +5,9 @@
 ### Estabilidad y falsas identificaciones
 - Un número nuevo pide 3 tomas buenas de la cara (2 si la persona se va). Antes nacía con 1
   o 2 y la misma persona acababa con varios números.
+- La configuración de ejemplo es la de la Tapo C230: una sola conexión a la cámara, caras en
+  3K, DirectML y detección a 640x640 (a 1280x736 con WebGPU iba a 1,5 fps). Los
+  `servicio.config.json` que ya existen no cambian solos.
 - `rostros.anchoRealMin` pasa de 80 a **33** en la configuración de ejemplo: con 80, la Tapo
   C230 no miraba ninguna cara a 3 m. Quien ya tenga su `servicio.config.json` debe cambiarlo.
 - Una toma buena guardada ya no espera a otra que no llega: a los 3 s se intenta reconocer

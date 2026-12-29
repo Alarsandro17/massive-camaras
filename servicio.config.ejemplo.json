@@ -2,7 +2,7 @@
   "puerto": 4000,
   "_medios": "API de MediaMTX, para dar de alta y de baja camaras sin reiniciarlo. El usuario y la clave tienen que coincidir con el usuario con permiso action:api de mediamtx.yml.",
   "medios": {
-    "api": "http://localhost:9997",
+    "api": "http://127.0.0.1:9997",
     "usuario": "backend",
     "clave": "CLAVE-DEL-BACKEND"
   },
@@ -14,7 +14,9 @@
   ],
   "apiKey": "",
   "modelo": "modelos/rtdetr.onnx",
+  "_proveedores": "Con qué se detecta a las personas, en orden de preferencia: dml (tarjeta gráfica), webgpu, cpu. Si la PC tiene dos tarjetas y va lenta, elige la otra poniendo primero { \"name\": \"dml\", \"deviceId\": 1 }.",
   "proveedores": [
+    "dml",
     "webgpu",
     "cpu"
   ],
@@ -76,11 +78,12 @@
   "_pruebaWebcam": "Para probar o demostrar sin instalar camaras, anade a camaras: {\"id\":\"prueba\",\"nombre\":\"Webcam\",\"rtsp\":\"webcam:Integrated Camera\",\"ancho\":1280,\"alto\":720,\"fps\":5,\"umbral\":0.5,\"linea\":{\"a\":{\"x\":0.5,\"y\":0.1},\"b\":{\"x\":0.5,\"y\":0.9}}}",
   "camaras": [
     {
-      "id": "panda",
-      "nombre": "Uniarch Panda",
-      "ubicacion": "Prueba rostros",
+      "id": "c230",
+      "nombre": "Tapo C230",
+      "ubicacion": "Entrada",
       "origen": "rtsp",
-      "rtsp": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1",
+      "_rtsp": "Solo cambia rtspCamara: usuario y clave de la cuenta de cámara (app Tapo > Ajustes avanzados) e IP. Es la única conexión directa a la cámara; rtsp y rtspAnalisis leen de MediaMTX y terminan en el id.",
+      "rtsp": "rtsp://127.0.0.1:8554/c230",
       "ancho": 640,
       "alto": 360,
       "fps": 5,
@@ -98,12 +101,17 @@
         "confirmar": 2
       },
       "rtspCamara": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1",
-      "rtspAnalisis": "rtsp://USUARIO:CLAVE@IP_DE_LA_CAMARA:554/stream1"
+      "rtspAnalisis": "rtsp://127.0.0.1:8554/c230",
+      "analisis": {
+        "ancho": 2880,
+        "alto": 1620,
+        "fps": 3
+      }
     }
   ],
   "_linea": "La linea se define en coordenadas 0-1. El cruce se mide por los PIES de la persona (borde inferior de la caja), que es el punto que de verdad cruza un umbral. margen = suelo de la banda muerta, fraccion del lado menor del frame. porCaja = la banda real, fraccion del ancho de la caja (0.35 por defecto): sin ella, alguien parado sobre la linea genera cientos de cruces falsos (medido: 149 en 30 s). confirmar = cuantos frames seguidos hay que ver a la pista al otro lado antes de contar (2 por defecto). Esto ultimo es lo que mata el cruce falso por temblor de ancho de caja: el detector devuelve a veces una tira estrecha y el centro salta 106 px, mas que la banda. Medido: 4 cruces falsos en 1 s sin confirmar, 0 con confirmar=2. Cuesta 0,4 s de retraso a 5 fps.",
   "deteccion": {
-    "tam": "1280x736"
+    "tam": "640x640"
   },
   "_ejemplo": "Copia este archivo como servicio.config.json y cambia la dirección RTSP de la cámara. medios.clave debe coincidir con la del usuario backend de mediamtx.yml."
 }

@@ -24,9 +24,10 @@ Los modelos (`modelos/`: RT-DETR, YuNet y SFace, todos Apache 2.0) ya vienen
 en el repositorio.
 
 ## Configurar
-1. **`servicio.config.json`**, en `camaras`: pon la dirección RTSP de tu cámara
-   en `rtsp`, `rtspCamara` y `rtspAnalisis`
-   (`rtsp://usuario:clave@IP:554/stream1`). Ajusta la `linea` (0-1) a la puerta.
+1. **`servicio.config.json`**, en `camaras`: cambia solo `rtspCamara`
+   (`rtsp://usuario:clave@IP:554/stream1`), con la cuenta de cámara de la app Tapo.
+   `rtsp` y `rtspAnalisis` se quedan como están: leen de MediaMTX, porque la Tapo se cae
+   con varias conexiones. Ajusta la `linea` (0-1) a la puerta.
 2. **`mediamtx.yml`**: cambia `CLAVE-DEL-BACKEND` y pon la misma clave en
    `servicio.config.json` → `medios.clave`.
 
