@@ -67,10 +67,11 @@ Nunca fotos ni huellas.
 | `rostros.umbralTapada` | 0.6 | Parecido que se exige a un registrado con la cara tapada |
 | `rostros.descubiertaMin` | 0.9 | Por debajo se da la cara por tapada y no recibe ID automático |
 | `rostros.umbralVisitante` | 0.5 | Con 0.55 una persona recibió tres números; otras personas llegaron como mucho a 0.43 (C230) |
-| `rostros.anchoRealMin` | 80 | Cara ≥ 80 px a 1920 de ancho, que es unos 4 m en la cámara de prueba. **Calíbralo en cada cámara**: párate a 4 m y mira el registro con `depurarCalidad: true` |
+| `rostros.anchoRealMin` | 33 | Ancho mínimo de la cara, a 1920 de ancho. En la Tapo C230 la cara mide 67 px a 3 m y 48 a 4 m: con 80, el valor anterior, no se miraba a nadie a 3 m. En la Uniarch Panda se usaba 80 (unos 4 m). **Calíbralo en cada cámara**: párate a 4 m y mira el registro con `depurarCalidad: true` |
 | `rostros.guardarFotos` | `true` | Con `false` reconoce igual, pero no guarda recortes de cara ni de cuerpo. Para no guardar **ninguna** imagen, además: `capturas.activo`, `clips.activo` y, en la cámara, `grabar`, los tres en `false` |
 | `rostros.calidad.nitidezMin` | 10 | Con 25 se perdían caras útiles |
-| Decisión | 3 tomas o 2 buenas | Quien sale rápido del cuadro también se identifica |
+| Reconocer | 3 tomas o 2 buenas | Quien sale rápido del cuadro también se identifica |
+| Número nuevo | 3 tomas buenas, o 2 si la persona se va | Con 1 o 2, la misma persona no se reconocía al volver y recibía otro número |
 
 ## Lo que no viene en el repositorio
 Grabaciones, caras, clips, visitantes y respaldos. Son datos biométricos y

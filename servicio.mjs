@@ -30,7 +30,7 @@ import { alTerminar } from './procesos.mjs';
 import { RegistroDisco } from './registro-disco.mjs';
 import { Visitantes } from './reconocimiento/visitantes.mjs';
 import { calidadCara, caraDescubierta, DESCUBIERTA_MIN } from './reconocimiento/calidad.mjs';
-import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, revisarCruces, alTaparse, devolverTapada, tocaDecidirYa, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
+import { soltarIdentidad, revisarContinuidad, mismoNombreEnEscena, tocaMirar, revisarCruces, alTaparse, devolverTapada, tocaDecidirYa, bastanParaNuevo, mismaVisita as esMismaVisita } from './reconocimiento/continuidad.mjs';
 import { descriptorRopa, Cuerpos, diaLocal } from './reconocimiento/ropa.mjs';
 import { Actividad } from './actividad.mjs';
 import { Caras } from './reconocimiento/caras.mjs';
@@ -486,6 +486,7 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   const q0 = calidadCara(lb, LADO, cara, cfgRostros.calidad);
   if (!m) { m = { lista: [], desde: Date.now(), mejor: null }; est.muestras.set(pista.id, m); }
   m.lista.push({ h: h0, ok: q0.ok, score: cara.score });
+  m.pista = { ...pista };              // por si se va antes de decidir
   const punt = cara.caja.w * (q0.frontal || 0.5) * (q0.ok ? 2 : 1);
   if (!m.mejor || punt > m.mejor.punt)
     m.mejor = { punt, lb: Uint8Array.from(lb), cara, frame: Buffer.from(frame), caja: { ...pista.caja },
@@ -503,8 +504,11 @@ async function identificarPista(est, c, pista, cara, frame, pistas, lb = est.lb)
   return decidirPista(est, c, pista, pistas, m, ts, umbral, false);
 }
 
-/** Decide quién es una pista con las tomas reunidas en `m`. */
-async function decidirPista(est, c, pista, pistas, m, ts, umbral, porTiempo) {
+/**
+ * Decide quién es una pista con las tomas reunidas en `m`.
+ * `alIrse`: el rastreador ya la soltó y no habrá más tomas.
+ */
+async function decidirPista(est, c, pista, pistas, m, ts, umbral, porTiempo, alIrse = false) {
   est.muestras.delete(pista.id);
 
   // --- 2. Una huella de todas. Las buenas mandan; si ninguna lo es, con lo
@@ -542,7 +546,7 @@ async function decidirPista(est, c, pista, pistas, m, ts, umbral, porTiempo) {
     const rival = r && mismoNombreEnEscena(est, pistas, pista.id, r);
     if (r && !dudaVigente(r, libre ? visitantes?.buscar(h, uVis) : null, rival)) r = null;
     if (r && rival) {
-      const cede = r.similitud <= rival.similitud;
+      const cede = alIrse || r.similitud <= rival.similitud;
       log(`${c.id}: las pistas #${pista.id} (${r.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${r.nombre} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
       if (cede) return { tipo: 'espera' };
       soltarIdentidad(est, rival.pista, { perdida: true });
@@ -608,7 +612,7 @@ async function decidirPista(est, c, pista, pistas, m, ts, umbral, porTiempo) {
     // Dos a la vista con el mismo ID: se lo queda quien más se parece.
     const rival = hallado && mismoNombreEnEscena(est, pistas, pista.id, { id: hallado.visitante.id });
     if (rival) {
-      const cede = porRopa || hallado.similitud <= rival.similitud;
+      const cede = alIrse || porRopa || hallado.similitud <= rival.similitud;
       log(`${c.id}: las pistas #${pista.id} (${hallado.similitud}) y #${rival.pista} (${rival.similitud}) no pueden ser ${Visitantes.rotulo(hallado.visitante)} a la vez; se retira de la #${cede ? pista.id : rival.pista}`);
       if (cede) return { tipo: 'espera' };
       soltarIdentidad(est, rival.pista, { perdida: true });
@@ -619,6 +623,18 @@ async function decidirPista(est, c, pista, pistas, m, ts, umbral, porTiempo) {
     if (!hallado && (porTiempo || !buenas.length)) {
       if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} sin identificar todavía (${porTiempo ? 'falta otra toma' : 'ninguna toma buena'})`);
       return { tipo: 'espera' };
+    }
+    // Con pocas tomas buenas se guardan y se espera otra: cada una vuelve a buscarle
+    // entre los conocidos antes de darle un número nuevo.
+    if (!hallado) {
+      const iguales = buenas.filter(x => coherentes.includes(x));
+      if (!bastanParaNuevo(iguales.length, alIrse)) {
+        if (DEPURAR_CALIDAD) log(`${c.id}: pista #${pista.id} aún sin número nuevo (${iguales.length} tomas buenas)`);
+        if (alIrse) return { tipo: 'espera' };
+        m.lista = iguales.length ? iguales : buenas.slice(-1);
+        est.muestras.set(pista.id, m);
+        return { tipo: 'espera', pronto: true };
+      }
     }
     r = { tipo: 'visitante', estado: 'visitante', nuevo: !hallado, similitud: hallado?.similitud ?? null };
   }
@@ -1269,6 +1285,10 @@ function arrancarCamara(c) {
           // (También si solo quedan tomas: cada una guarda dos imágenes de 1,2 MB.)
           if (est.ident.size || est.muestras.size || est.previo.size) {
             const vivas = new Set([...est.tracker.pistas, ...est.tracker.memoria].map(p => p.id));
+            // Quien se fue con dos tomas buenas también recibe su número.
+            for (const [k, m] of [...est.muestras])
+              if (!vivas.has(k) && !est.ident.get(k)?.id && bastanParaNuevo(m.lista.filter(x => x.ok).length, true))
+                await decidirPista(est, c, m.pista, est.tracker.pistas, m, new Date().toISOString(), cfgRostros.umbral ?? UMBRAL_COSENO, false, true);
             for (const k of est.ident.keys()) if (!vivas.has(k)) est.ident.delete(k);
             for (const k of est.muestras.keys()) if (!vivas.has(k)) est.muestras.delete(k);
             for (const k of est.previo.keys()) if (!vivas.has(k)) est.previo.delete(k);

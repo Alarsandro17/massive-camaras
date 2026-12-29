@@ -3,6 +3,10 @@
 ## Sin publicar · rama `fase-1-tdd`
 
 ### Estabilidad y falsas identificaciones
+- Un número nuevo pide 3 tomas buenas de la cara (2 si la persona se va). Antes nacía con 1
+  o 2 y la misma persona acababa con varios números.
+- `rostros.anchoRealMin` pasa de 80 a **33** en la configuración de ejemplo: con 80, la Tapo
+  C230 no miraba ninguna cara a 3 m. Quien ya tenga su `servicio.config.json` debe cambiarlo.
 - Una toma buena guardada ya no espera a otra que no llega: a los 3 s se intenta reconocer
   con ella (sin crear números nuevos). Antes podía tardar un minuto.
 - Quien se tapa la cara delante de la cámara conserva su ID mientras no se le pierda de

@@ -38,7 +38,7 @@
       "nitidezMin": 10
     },
     "umbralRepetido": 0.65,
-    "anchoRealMin": 80
+    "anchoRealMin": 33
   },
   "_capturas": "Momentos de deteccion: guarda una imagen del frame cada vez que alguien cruza la linea. Es lo UNICO del sistema que almacena imagenes de personas; apagarlo devuelve el producto a no guardar ninguna. Las imagenes viven en el disco del aparato y NO suben a la nube. maximo y dias podan solos: el plazo corto es deliberado, la Ley 29733 pide no conservar el dato mas de lo necesario.",
   "capturas": {

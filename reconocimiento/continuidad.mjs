@@ -144,3 +144,11 @@ export function tocaDecidirYa(m, ahora, ms) {
   if (!m || m.mirada || ahora - m.desde < ms) return false;
   return m.lista.length >= 2 || m.lista.some(x => x.ok);
 }
+
+/**
+ * ¿Hay tomas buenas bastantes para darle un número NUEVO? Con pocas, la misma persona
+ * no se reconoce al volver y recibe otro. Quien se va (`alIrse`) ya no dará una tercera.
+ */
+export function bastanParaNuevo(buenas, alIrse) {
+  return buenas >= (alIrse ? 2 : 3);
+}
